@@ -1,0 +1,281 @@
+---
+title: "Frontend Extender — PHP API Reference"
+description: "Register CSS, JavaScript, frontend routes, content callbacks, and document attributes for Flarum's forum and admin apps using the Frontend PHP extender."
+keywords: ['flarum', 'frontend', 'extender', 'css', 'javascript', 'routes', 'php']
+---
+
+The `Frontend` extender registers assets and behaviour for a named Flarum frontend — either `'forum'` (the public-facing interface) or `'admin'` (the control panel). Use it to attach CSS files, compiled JavaScript bundles, frontend routes, content callbacks that mutate the rendered `Document`, resource preloads, a custom page-title driver, and extra HTML attributes or classes on the document root element.
+
+## Constructor
+
+```php
+new Extend\Frontend(string $frontend)
+```
+
+<ParamField path="frontend" type="string" required>
+  The name of the frontend to target. Accepted values are `'forum'` and `'admin'`.
+</ParamField>
+
+---
+
+## Methods
+
+### `css()`
+
+```php
+public function css(string $path): self
+```
+
+Add a CSS file to be compiled and served with the frontend's asset bundle.
+
+<ParamField path="path" type="string" required>
+  Absolute path to the CSS file on disk.
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->css(__DIR__.'/../less/forum.less');
+```
+
+---
+
+### `js()`
+
+```php
+public function js(string $path): self
+```
+
+Add a compiled JavaScript file to load in the frontend. Only one JS entry point per extender call is used; subsequent calls replace the previous value.
+
+<ParamField path="path" type="string" required>
+  Absolute path to the compiled JavaScript file (typically your extension's `dist/forum.js`).
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->js(__DIR__.'/../js/dist/forum.js');
+```
+
+---
+
+### `jsDirectory()`
+
+```php
+public function jsDirectory(string $path): self
+```
+
+Copy an entire directory of JavaScript files (such as code-split chunks) into the public assets directory. Primarily used when your build tool produces multiple chunk files alongside the main bundle.
+
+<ParamField path="path" type="string" required>
+  Path to the directory containing the JS chunk files.
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->js(__DIR__.'/../js/dist/forum.js')
+    ->jsDirectory(__DIR__.'/../js/dist/');
+```
+
+---
+
+### `route()`
+
+```php
+public function route(string $path, string $name, callable|string|null $content = null): self
+```
+
+Register a new GET route that renders the frontend application. The optional `$content` callback receives the `Document` and request, allowing you to set page-specific data before the HTML is sent.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern, e.g. `'/tags'` or `'/u/{username}'`.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name used to generate URLs, e.g. `'tags.index'`.
+</ParamField>
+
+<ParamField path="content" type="callable|string|null" default="null">
+  A closure or `::class` of an invokable class that accepts `(\Flarum\Frontend\Document $document, \Psr\Http\Message\ServerRequestInterface $request): void`. Use it to inject page-specific payload or metadata.
+</ParamField>
+
+```php
+use Flarum\Frontend\Document;
+use Psr\Http\Message\ServerRequestInterface;
+
+(new Extend\Frontend('forum'))
+    ->route('/tags', 'tags.index', function (Document $document, ServerRequestInterface $request): void {
+        $document->title = 'Tags';
+    });
+```
+
+---
+
+### `removeRoute()`
+
+```php
+public function removeRoute(string $name): self
+```
+
+Remove a previously registered frontend route by name. You must call this before registering a replacement route with the same name.
+
+<ParamField path="name" type="string" required>
+  The unique name of the route to remove.
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->removeRoute('discussions.index')
+    ->route('/', 'discussions.index', MyCustomContentCallback::class);
+```
+
+---
+
+### `content()`
+
+```php
+public function content(callable|string|null $callback, int $priority = 0): self
+```
+
+Register a callback that runs on every page rendered by this frontend, allowing you to mutate the `Document` object (inject payload data, add meta tags, etc.).
+
+<ParamField path="callback" type="callable|string|null" required>
+  A closure or `::class` of an invokable class accepting `(\Flarum\Frontend\Document $document, \Psr\Http\Message\ServerRequestInterface $request): void`.
+</ParamField>
+
+<ParamField path="priority" type="int" default="0">
+  Execution priority. Higher values run first. Flarum's core content callbacks run at priority `100`; values above that run before core, values below run after.
+</ParamField>
+
+```php
+use Flarum\Frontend\Document;
+use Psr\Http\Message\ServerRequestInterface;
+
+(new Extend\Frontend('forum'))
+    ->content(function (Document $document, ServerRequestInterface $request): void {
+        $document->payload['myExtension'] = [
+            'setting' => resolve('flarum.settings')->get('my-extension.setting'),
+        ];
+    });
+```
+
+---
+
+### `preloads()`
+
+```php
+public function preloads(callable|array $preloads): self
+```
+
+Add `<link rel="preload">` hints to the document `<head>`. Pass an array of preload descriptors, or a callable that returns one. Each descriptor is an associative array whose keys map to the attributes of the `<link>` element (`href`, `as`, `type`, `crossorigin`, etc.).
+
+<ParamField path="preloads" type="callable|array" required>
+  An array of preload descriptor arrays, or a callable returning such an array. Each descriptor must include at minimum `href` and `as`.
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->preloads([
+        [
+            'href' => '/assets/fonts/inter.woff2',
+            'as'   => 'font',
+            'type' => 'font/woff2',
+            'crossorigin' => '',
+        ],
+    ]);
+```
+
+---
+
+### `title()`
+
+```php
+public function title(string $driverClass): self
+```
+
+Replace the default page-title driver with a custom implementation. The driver class must implement `\Flarum\Frontend\Driver\TitleDriverInterface`.
+
+<ParamField path="driverClass" type="class-string<TitleDriverInterface>" required>
+  The `::class` of your title driver, which must implement `\Flarum\Frontend\Driver\TitleDriverInterface`.
+</ParamField>
+
+```php
+(new Extend\Frontend('forum'))
+    ->title(MyCustomTitleDriver::class);
+```
+
+---
+
+### `extraDocumentAttributes()`
+
+```php
+public function extraDocumentAttributes(array $attributes): self
+```
+
+Add arbitrary HTML attributes to the document root element (`<div id="app">`). Values may be static strings or callables that receive the current `ServerRequestInterface` and return a string.
+
+<ParamField path="attributes" type="array<string, string|callable>" required>
+  Associative array mapping attribute names to values or callables. Example: `['data-locale' => 'en']`.
+</ParamField>
+
+```php
+use Psr\Http\Message\ServerRequestInterface;
+
+(new Extend\Frontend('forum'))
+    ->extraDocumentAttributes([
+        'data-color-scheme' => function (ServerRequestInterface $request): string {
+            return 'auto';
+        },
+    ]);
+```
+
+---
+
+### `extraDocumentClasses()`
+
+```php
+public function extraDocumentClasses(string|array|callable $classes): self
+```
+
+Add CSS classes to the document root element. Accepts a plain string, an array (in the format accepted by the Blade `@class` directive, where array keys are class names and values are boolean conditions), or a callable.
+
+<Note>
+  `extraDocumentClasses()` is a shorthand that internally calls `extraDocumentAttributes(['class' => $classes])`.
+</Note>
+
+<ParamField path="classes" type="string|array|callable" required>
+  A class string, a conditional class array (e.g. `['dark-mode' => true, 'compact' => false]`), or a callable returning either.
+</ParamField>
+
+```php
+(new Extend\Frontend('admin'))
+    ->extraDocumentClasses(['dark-mode' => true]);
+```
+
+---
+
+## Complete example
+
+```php
+use Flarum\Extend;
+use Flarum\Frontend\Document;
+use Psr\Http\Message\ServerRequestInterface;
+
+return [
+    (new Extend\Frontend('forum'))
+        ->css(__DIR__.'/../less/forum.less')
+        ->js(__DIR__.'/../js/dist/forum.js')
+        ->jsDirectory(__DIR__.'/../js/dist/')
+        ->route('/tags', 'tags.index', TagsContentCallback::class)
+        ->content(function (Document $document, ServerRequestInterface $request): void {
+            $document->payload['myExtension'] = ['version' => '1.0.0'];
+        })
+        ->preloads([
+            ['href' => '/assets/fonts/inter.woff2', 'as' => 'font', 'type' => 'font/woff2', 'crossorigin' => ''],
+        ])
+        ->extraDocumentClasses('my-extension-active'),
+
+    (new Extend\Frontend('admin'))
+        ->css(__DIR__.'/../less/admin.less')
+        ->js(__DIR__.'/../js/dist/admin.js'),
+];
+```

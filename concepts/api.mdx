@@ -1,0 +1,178 @@
+---
+title: "JSON:API REST Interface in Flarum"
+description: "Flarum's REST API follows the JSON:API spec. Learn about resources, endpoint types, authentication methods, and how to query core data from the API."
+---
+
+Flarum exposes a REST API at `/api` that conforms to the [JSON:API specification](https://jsonapi.org/). Every resource — discussions, users, posts, groups, notifications — is represented as a typed document with relationships, and every mutation goes through a consistent request/response cycle. The API is the same one the Flarum frontend uses internally, so anything the UI can do, your integration can do too.
+
+## Resource system
+
+The API layer is built on top of the `tobyz/json-api-server` library. Each resource type is a class that extends `AbstractResource` (for generic resources) or `AbstractDatabaseResource` (for Eloquent-backed models).
+
+`AbstractDatabaseResource` implements the full set of CRUD contracts — `Findable`, `Listable`, `Countable`, `Paginatable`, `Creatable`, `Updatable`, `Deletable` — and maps JSON:API fields to Eloquent model attributes and relationships automatically.
+
+```php
+// Simplified structure of a resource class
+abstract class AbstractDatabaseResource extends AbstractResource
+    implements Findable, Listable, Creatable, Updatable, Deletable
+{
+    abstract public function model(): string; // e.g. Discussion::class
+
+    public function endpoints(): array { /* Index, Show, Create, Update, Delete */ }
+    public function fields(): array    { /* Attribute, ToOne, ToMany fields */ }
+    public function sorts(): array     { /* allowed sort keys */ }
+}
+```
+
+### Core resource types
+
+| Resource type | PHP class | Endpoint prefix |
+|---------------|-----------|----------------|
+| `discussions` | `DiscussionResource` | `/api/discussions` |
+| `users` | `UserResource` | `/api/users` |
+| `posts` | `PostResource` | `/api/posts` |
+| `groups` | `GroupResource` | `/api/groups` |
+| `notifications` | `NotificationResource` | `/api/notifications` |
+| `access-tokens` | `AccessTokenResource` | `/api/access-tokens` |
+| `forums` | `ForumResource` | `/api/forum` |
+
+## Endpoint types
+
+Each resource declares which endpoints it exposes by returning `Endpoint` instances from its `endpoints()` method. Flarum ships five built-in endpoint classes:
+
+| Class | HTTP method | Path pattern | Purpose |
+|-------|-------------|--------------|---------|
+| `Index` | GET | `/api/{type}` | Paginated list with filtering and sorting |
+| `Show` | GET | `/api/{type}/{id}` | Fetch a single resource |
+| `Create` | POST | `/api/{type}` | Create a new resource |
+| `Update` | PATCH | `/api/{type}/{id}` | Update an existing resource |
+| `Delete` | DELETE | `/api/{type}/{id}` | Delete a resource |
+
+Endpoints support authorization hooks (`->visible()`, `->visibleTo()`), eager loading declarations, and before/after serialization callbacks. Custom endpoints can be created by instantiating the base `Endpoint` class directly with an explicit route:
+
+```php
+Endpoint::make('discussions.bulk-delete')
+    ->route('DELETE', '/discussions')
+    ->action(fn (Context $context) => /* ... */);
+```
+
+## Making API requests
+
+All requests must include an `Accept: application/vnd.api+json` header. Authenticated requests additionally require either a session cookie (for browser clients) or an `Authorization` header.
+
+<Tabs>
+  <Tab title="Public list">
+    ```bash
+    curl https://your-forum.com/api/discussions \
+      -H "Accept: application/vnd.api+json"
+    ```
+  </Tab>
+  <Tab title="Authenticated request">
+    ```bash
+    curl https://your-forum.com/api/users/1 \
+      -H "Accept: application/vnd.api+json" \
+      -H "Authorization: Token YOUR_API_KEY"
+    ```
+  </Tab>
+  <Tab title="Create a discussion">
+    ```bash
+    curl -X POST https://your-forum.com/api/discussions \
+      -H "Accept: application/vnd.api+json" \
+      -H "Content-Type: application/vnd.api+json" \
+      -H "Authorization: Token YOUR_API_KEY" \
+      -d '{
+        "data": {
+          "type": "discussions",
+          "attributes": {
+            "title": "Hello from the API",
+            "content": "This post was created via the REST API."
+          }
+        }
+      }'
+    ```
+  </Tab>
+</Tabs>
+
+A successful list response follows the JSON:API envelope format:
+
+```json
+{
+  "data": [
+    {
+      "type": "discussions",
+      "id": "1",
+      "attributes": {
+        "title": "Welcome to Flarum!",
+        "commentCount": 4,
+        "createdAt": "2024-01-15T10:00:00+00:00"
+      },
+      "relationships": {
+        "user": { "data": { "type": "users", "id": "1" } }
+      }
+    }
+  ],
+  "included": [ /* side-loaded related resources */ ],
+  "links": {
+    "first": "https://your-forum.com/api/discussions?page[offset]=0",
+    "next": "https://your-forum.com/api/discussions?page[offset]=20"
+  }
+}
+```
+
+## Authentication
+
+<Tabs>
+  <Tab title="API token">
+    Generate a long-lived API key in the admin panel or by inserting a row into the `api_keys` table. Pass it as a Bearer token:
+
+    ```
+    Authorization: Token YOUR_API_KEY
+    ```
+
+    API key requests are treated as the user associated with the key, or as a guest if no user is associated.
+  </Tab>
+  <Tab title="Session token">
+    After logging in via `POST /api/token`, the response includes a `token` value. Pass it the same way:
+
+    ```bash
+    curl -X POST https://your-forum.com/api/token \
+      -H "Content-Type: application/json" \
+      -d '{"identification": "admin", "password": "password"}'
+
+    # Response:
+    # { "token": "abc123...", "userId": "1" }
+    ```
+
+    Then use `Authorization: Token abc123...` on subsequent requests.
+  </Tab>
+</Tabs>
+
+<Warning>
+  Session tokens obtained via `/api/token` are short-lived and tied to the user's login session. For server-to-server integrations, use a long-lived API key generated from the admin panel instead.
+</Warning>
+
+## Filtering, sorting, and pagination
+
+The `Index` endpoint supports standard JSON:API query parameters:
+
+| Parameter | Example | Description |
+|-----------|---------|-------------|
+| `filter[q]` | `filter[q]=flarum` | Full-text search (where supported) |
+| `sort` | `sort=-createdAt` | Sort field; prefix `-` for descending |
+| `page[offset]` | `page[offset]=20` | Offset-based pagination |
+| `page[limit]` | `page[limit]=10` | Items per page (max varies by resource) |
+| `include` | `include=user,tags` | Comma-separated relationship includes |
+
+```bash
+# Get the 10 most recently created discussions, including their authors
+curl "https://your-forum.com/api/discussions?sort=-createdAt&page[limit]=10&include=user"
+```
+
+<CardGroup cols={2}>
+  <Card title="REST API reference" icon="book" href="/api/rest/overview">
+    Full endpoint reference with request/response schemas for every resource.
+  </Card>
+  <Card title="ApiResource extender" icon="puzzle" href="/api/extenders/api-resource">
+    Add fields, endpoints, and sorts to existing resources from an extension.
+  </Card>
+</CardGroup>

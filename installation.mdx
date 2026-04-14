@@ -1,0 +1,208 @@
+---
+title: "Install Flarum with Composer"
+description: "Step-by-step guide to installing Flarum using Composer, configuring your web server, and running the web or CLI installer to set up your forum."
+keywords: ["flarum installation", "composer install", "flarum setup", "php forum install", "flarum cli installer"]
+---
+
+This page walks you through installing a new Flarum forum from scratch. You will use Composer to pull down the Flarum skeleton project, configure your web server to point at the `public/` directory, and then complete setup using either the web-based installer or the CLI installer.
+
+<Steps>
+
+<Step title="Check prerequisites">
+
+Before installing, confirm your environment meets the minimum requirements.
+
+**PHP**
+
+Flarum requires **PHP 8.3 or higher** with the following extensions enabled:
+
+| Extension | Purpose |
+|-----------|---------|
+| `dom` | HTML/XML parsing |
+| `fileinfo` | MIME type detection |
+| `gd` | Image processing |
+| `json` | JSON encoding/decoding |
+| `mbstring` | Multi-byte string handling |
+| `openssl` | Encryption and HTTPS |
+| `pdo_mysql` | Database connectivity |
+| `tokenizer` | PHP tokenization |
+| `zip` | Extension package extraction |
+
+<Warning>
+  The directory containing your Flarum installation must be writable by the web server user. This includes the base directory, `public/assets/`, and the `storage/` directory. Incorrect file permissions are the most common cause of installation failures.
+</Warning>
+
+**Composer**
+
+You need [Composer](https://getcomposer.org/) 2.7 or higher installed globally on the server.
+
+**Database**
+
+Flarum supports the following databases. Have your connection credentials ready before starting.
+
+| Database | Minimum version |
+|----------|----------------|
+| MySQL | 5.7 |
+| MariaDB | 10.3 |
+| PostgreSQL | 10 |
+| SQLite | 3.35.0 |
+
+<Note>
+  The default PDO extension bundled with PHP covers MySQL and SQLite. For PostgreSQL you need `pdo_pgsql`; for MariaDB you can use `pdo_mysql` (the driver auto-detects MariaDB at runtime).
+</Note>
+
+</Step>
+
+<Step title="Create the project">
+
+Run the Composer `create-project` command to download Flarum and all its dependencies into a new directory:
+
+```bash
+composer create-project flarum/flarum my-forum
+```
+
+Replace `my-forum` with the directory name you want. Composer will install the latest stable release of Flarum along with all bundled extensions.
+
+<Tip>
+  The skeleton repository pulls in the full `flarum/framework` monorepo package, which includes the core and all first-party extensions. You do not need to install them individually.
+</Tip>
+
+</Step>
+
+<Step title="Configure your web server">
+
+Point your web server document root at the **`public/`** subdirectory inside your Flarum installation. Flarum's entry point is `public/index.php`.
+
+<CodeGroup>
+
+```nginx nginx.conf
+server {
+    listen 80;
+    server_name forum.example.com;
+    root /var/www/my-forum/public;
+
+    index index.php;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}
+```
+
+```apache .htaccess (public/)
+Options -Indexes
+RewriteEngine On
+
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
+```
+
+</CodeGroup>
+
+<Warning>
+  Never point your document root at the project root (the directory containing `composer.json`). Only `public/` should be web-accessible. Exposing `vendor/`, `storage/`, or `config.php` to the internet is a security risk.
+</Warning>
+
+</Step>
+
+<Step title="Run the installer">
+
+Flarum provides two ways to complete the installation: a web-based installer and a CLI installer.
+
+**Option A — Web installer**
+
+Navigate to your forum's URL in a browser. Flarum detects that no `config.php` exists and shows the installation wizard. Enter your database credentials, base URL, and admin account details, then submit the form.
+
+**Option B — CLI installer**
+
+Run the install command from the project root. Without the `--file` flag, the command prompts you interactively for all required values:
+
+```bash
+php flarum install
+```
+
+To automate installation, pass a JSON or YAML configuration file with the `--file` flag:
+
+```bash
+php flarum install --file install.json
+```
+
+Example `install.json`:
+
+```json
+{
+  "dbDriver": "mysql",
+  "dbHost": "127.0.0.1",
+  "dbPort": 3306,
+  "dbName": "flarum",
+  "dbUser": "flarum_user",
+  "dbPassword": "secret",
+  "dbPrefix": "",
+  "adminUsername": "admin",
+  "adminEmail": "admin@example.com",
+  "adminPassword": "changeme",
+  "baseUrl": "https://forum.example.com",
+  "title": "My Forum"
+}
+```
+
+The CLI installer runs through these steps in order:
+
+1. Connects to the database and verifies the version
+2. Writes `config.php` to the project root
+3. Runs all core database migrations
+4. Writes default forum settings
+5. Creates the admin user account
+6. Publishes extension assets
+7. Enables the default bundled extensions
+
+</Step>
+
+<Step title="Enable bundled extensions">
+
+Flarum enables a set of first-party extensions by default during installation:
+
+`flarum-tags`, `flarum-mentions`, `flarum-likes`, `flarum-markdown`, `flarum-bbcode`, `flarum-emoji`, `flarum-flags`, `flarum-sticky`, `flarum-subscriptions`, `flarum-approval`, `flarum-lock`, `flarum-suspend`, `flarum-statistics`
+
+You can enable or disable any bundled extension from the Admin panel under **Extensions**, or via the command line:
+
+```bash
+# Enable an extension
+php flarum extension:enable flarum-tags
+
+# Disable an extension
+php flarum extension:disable flarum-statistics
+```
+
+To install a third-party extension from Packagist, use Composer first, then enable it:
+
+```bash
+composer require some-vendor/flarum-extension
+php flarum extension:enable some-vendor-extension
+```
+
+</Step>
+
+</Steps>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration" icon="sliders" href="/configuration">
+    Learn how to configure config.php, adjust debug and maintenance settings, and use the Admin panel.
+  </Card>
+  <Card title="Console commands" icon="terminal" href="/admin/console-commands">
+    Explore the full list of Flarum CLI commands for cache, queue, migrations, and more.
+  </Card>
+</CardGroup>

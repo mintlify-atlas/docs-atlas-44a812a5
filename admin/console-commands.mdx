@@ -1,0 +1,181 @@
+---
+title: "Flarum Console Commands Reference"
+description: "Complete reference for all Flarum CLI commands: cache, assets, migrations, extensions, queue, scheduling, and system info commands."
+---
+
+Flarum ships with a command-line interface (CLI) built on top of the Symfony Console component. Every command is invoked via the `flarum` binary located in your forum's root directory:
+
+```bash
+php flarum <command> [arguments] [options]
+```
+
+Run `php flarum list` to see all available commands at any time, or append `--help` to any command for its full usage information.
+
+<Note>
+  All commands must be run from the **forum root directory** — the directory that contains your `composer.json` and `config.php` files. Running them from a subdirectory will fail.
+</Note>
+
+---
+
+## Cache & Assets
+
+| Command | Description |
+|---|---|
+| `cache:clear` | Removes all temporary and generated files (cache store, locale files, compiled views, formatter cache) |
+| `assets:publish` | Publishes core fonts and all enabled-extension assets to `public/assets/` |
+
+```bash
+# Clear all cached data
+php flarum cache:clear
+
+# Republish frontend assets after an update or theme change
+php flarum assets:publish
+```
+
+---
+
+## Database
+
+| Command | Description |
+|---|---|
+| `migrate` | Runs all outstanding migrations for core and every enabled extension |
+| `migrate:reset` | Rolls back all migrations for a specific extension |
+
+```bash
+# Apply pending migrations
+php flarum migrate
+
+# Roll back all migrations for a given extension
+php flarum migrate:reset --extension=vendor-packagename
+```
+
+<Warning>
+  `migrate:reset` is a **destructive operation** that drops the extension's tables and data. Only use it when you intend to fully uninstall an extension and do not need its data.
+</Warning>
+
+---
+
+## Extensions
+
+| Command | Arguments / Options | Description |
+|---|---|---|
+| `extension:enable` | `<extension-id>` | Enables an installed extension |
+| `extension:disable` | `<extension-id>` | Disables an enabled extension |
+| `extension:bisect` | — | Interactively bisects enabled extensions to find which one causes an issue |
+| `extensions:sync-abandoned` | `--notify` | Syncs the list of abandoned/deprecated packages from `flarum/abandoned-extensions` |
+
+The extension ID follows the format `vendor-packagename`, derived from the Composer package name `vendor/package-name`.
+
+```bash
+# Enable an extension
+php flarum extension:enable flarum-tags
+
+# Disable an extension
+php flarum extension:disable flarum-tags
+
+# Find which extension is causing a problem (puts forum in maintenance mode)
+php flarum extension:bisect
+
+# Sync abandoned extension data (optionally email admins about newly flagged packages)
+php flarum extensions:sync-abandoned --notify
+```
+
+<Note>
+  `extension:bisect` progressively enables and disables halves of your extension list and asks whether the issue still occurs after each step. It will put the forum into maintenance mode for the duration of the process.
+</Note>
+
+---
+
+## Queue
+
+Flarum delegates background work (emails, notifications, etc.) to Laravel's queue system. These commands control queue workers and manage failed jobs.
+
+| Command | Description |
+|---|---|
+| `queue:work` | Starts a queue worker that processes jobs until stopped |
+| `queue:listen` | Listens for incoming jobs, reloading the worker on each job (slower, useful in development) |
+| `queue:failed` | Lists all jobs that have failed |
+| `queue:retry <id>` | Retries a specific failed job by its ID |
+| `queue:retry all` | Retries all failed jobs |
+| `queue:flush` | Deletes all failed jobs |
+
+```bash
+# Start a persistent worker (use a process manager like Supervisor in production)
+php flarum queue:work --sleep=3 --tries=3
+
+# View failed jobs
+php flarum queue:failed
+
+# Retry a single failed job
+php flarum queue:retry 5
+
+# Retry all failed jobs
+php flarum queue:retry all
+```
+
+<Tip>
+  In production, manage `queue:work` with a process supervisor such as **Supervisor** or **systemd** so it restarts automatically if it exits.
+</Tip>
+
+---
+
+## Scheduling
+
+Flarum's scheduler runs periodic background tasks (such as syncing abandoned extension data weekly).
+
+| Command | Description |
+|---|---|
+| `schedule:run` | Runs all tasks that are due at the current time |
+| `schedule:list` | Lists all registered scheduled tasks and their next run time |
+
+```bash
+# Run due scheduled tasks (add this to a cron job that fires every minute)
+php flarum schedule:run
+
+# List all scheduled tasks
+php flarum schedule:list
+```
+
+Add the following entry to your server's crontab to drive the scheduler:
+
+```bash
+* * * * * cd /path/to/your/forum && php flarum schedule:run >> /dev/null 2>&1
+```
+
+---
+
+## Media & Users
+
+| Command | Description |
+|---|---|
+| `avatars:convert-to-webp` | Converts existing PNG/JPEG/BMP user avatars stored locally to WebP format |
+
+```bash
+php flarum avatars:convert-to-webp
+```
+
+---
+
+## Info & Debugging
+
+| Command | Description |
+|---|---|
+| `info` | Displays Flarum version, PHP version, database version, loaded PHP extensions, enabled Flarum extensions, queue driver, mail driver, and debug-mode status |
+
+```bash
+php flarum info
+```
+
+Sample output includes:
+
+- Flarum core version
+- CLI and web-server PHP versions (with a mismatch warning if they differ)
+- PHP `memory_limit` for both CLI and web contexts
+- Database driver and version
+- A table of all enabled extensions with version and deprecation status
+- Queue driver, session driver, and mail driver in use
+- Whether debug mode is currently on
+
+<Warning>
+  If `php flarum info` reports **Debug mode: ON**, turn it off before exposing the forum to the public. Debug mode leaks stack traces and configuration details to end users.
+</Warning>

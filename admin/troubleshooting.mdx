@@ -1,0 +1,231 @@
+---
+title: "Troubleshooting Common Flarum Issues"
+description: "Diagnose and fix the most common Flarum problems: blank pages, broken assets, failed extension installs, database errors, queue issues, and more."
+---
+
+When something goes wrong with a Flarum installation, a systematic approach saves time. Start by enabling debug mode to expose detailed error messages, check the application logs for stack traces, then work through the relevant section below. Most issues fall into a handful of known categories with straightforward fixes.
+
+## Enabling Debug Mode
+
+Before investigating any error, temporarily enable debug mode so Flarum surfaces full stack traces instead of generic error pages. In your `config.php`, set:
+
+```php
+'debug' => true,
+```
+
+<Warning>
+  Never leave debug mode enabled on a public forum. It exposes file paths, configuration values, and stack traces to any visitor. Disable it as soon as you have diagnosed the issue.
+</Warning>
+
+## Log File Locations
+
+Flarum writes application errors to `storage/logs/flarum.log` inside your forum root. This is the first place to look for any error:
+
+```bash
+tail -n 100 storage/logs/flarum.log
+```
+
+Laravel queue errors and PHP fatal errors may also appear in your web server's error log (e.g., `/var/log/nginx/error.log` or `/var/log/apache2/error.log`).
+
+---
+
+## Common Issues
+
+<AccordionGroup>
+  <Accordion title="500 Internal Server Error / Blank Page">
+    A 500 or blank page almost always means PHP threw an unhandled exception. The error is suppressed by default.
+
+    **Steps to diagnose:**
+
+    1. Enable debug mode (see above) and reload the page to see the full error.
+    2. Check `storage/logs/flarum.log` for the exception message and stack trace.
+    3. Check your web server's error log for PHP fatal errors that bypass Flarum's error handler.
+
+    **Common causes:**
+
+    - `storage/` directory or its subdirectories are not writable by the web server user. Fix with:
+      ```bash
+      chmod -R 775 storage/
+      chown -R www-data:www-data storage/
+      ```
+    - A recently enabled extension has a bug or is incompatible with your Flarum version. Disable it via:
+      ```bash
+      php flarum extension:disable vendor-extensionname
+      ```
+    - Composer dependencies are out of sync after a manual file edit. Run `composer install` to restore them.
+    - PHP version mismatch between CLI and the web server. Run `php flarum info` to check.
+  </Accordion>
+
+  <Accordion title="Assets Not Loading / Broken Styles">
+    If the forum loads but looks unstyled, shows missing icons, or JavaScript errors appear in the browser console, the compiled frontend assets are missing or stale.
+
+    **Fix:**
+
+    ```bash
+    php flarum assets:publish
+    php flarum cache:clear
+    ```
+
+    **Also check:**
+
+    - The `public/assets/` directory exists and is readable by the web server.
+    - Your web server is configured to serve files from `public/` as the document root — not from the forum root.
+    - If you use a CDN or reverse proxy, purge its cache after republishing assets.
+    - File permissions on `public/assets/` allow the web server to write new files:
+      ```bash
+      chmod -R 775 public/assets/
+      ```
+  </Accordion>
+
+  <Accordion title="Extension Not Working After Enabling">
+    An extension appears enabled in the Admin Dashboard but its features do not appear, or errors occur after enabling it.
+
+    **Steps:**
+
+    1. Check `storage/logs/flarum.log` for exceptions thrown during the extension's boot or service provider registration.
+    2. Run pending migrations — the extension may have added new database tables:
+       ```bash
+       php flarum migrate
+       ```
+    3. Clear the cache to flush any stale compiled configuration:
+       ```bash
+       php flarum cache:clear
+       ```
+    4. Verify the extension is compatible with your installed Flarum version. Check the extension's `composer.json` for its `flarum/core` version constraint.
+    5. If the extension was just installed, ensure Composer finished without errors and that `vendor/` contains the extension's files.
+
+    If the issue persists, use the bisect command to confirm which extension is responsible:
+
+    ```bash
+    php flarum extension:bisect
+    ```
+  </Accordion>
+
+  <Accordion title="Composer Install / Update Fails">
+    Composer errors during `install` or `update` typically point to environment or dependency conflicts.
+
+    **Common causes and fixes:**
+
+    - **PHP version too old** — Flarum requires PHP 8.1 or later. Check with `php -v`.
+    - **Insufficient memory** — Composer needs at least 256 MB. Raise the limit temporarily:
+      ```bash
+      php -d memory_limit=512M $(which composer) update
+      ```
+    - **Missing `zip` extension** — Composer uses it to extract packages. Install via your package manager:
+      ```bash
+      # Debian/Ubuntu
+      sudo apt install php-zip
+
+      # CentOS/RHEL
+      sudo yum install php-zip
+      ```
+    - **Dependency conflict** — An installed extension's version constraints conflict with `flarum/core`. Identify the blocking package:
+      ```bash
+      composer why-not flarum/core "^2.0"
+      ```
+    - **Authentication failure for private repositories** — Run `composer config --global github-oauth.github.com <token>` if you are installing from a private GitHub repository.
+  </Accordion>
+
+  <Accordion title="Database Connection Errors">
+    Errors such as `SQLSTATE[HY000] [2002] Connection refused` or `Access denied for user` indicate that Flarum cannot reach or authenticate with the database.
+
+    **Steps:**
+
+    1. Open `config.php` and verify the `database` block contains the correct host, port, database name, username, and password.
+    2. Confirm the database server is running:
+       ```bash
+       # MySQL / MariaDB
+       systemctl status mysql
+
+       # PostgreSQL (if used)
+       systemctl status postgresql
+       ```
+    3. Test connectivity directly from the command line:
+       ```bash
+       mysql -u flarum_user -p -h 127.0.0.1 flarum_db
+       ```
+    4. If Flarum runs in a container, ensure the `host` in `config.php` resolves correctly inside the container (e.g., use a service name rather than `localhost`).
+    5. Check that the database user has the required privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `INDEX`).
+  </Accordion>
+
+  <Accordion title="Email Not Sending">
+    Users do not receive registration confirmation, password reset, or notification emails.
+
+    **Steps:**
+
+    1. In the Admin Dashboard, go to **Mail** and verify the mail driver and SMTP credentials are correct.
+    2. If you use the `smtp` driver, confirm your SMTP server allows connections from your host IP and that the port (25, 465, or 587) is not blocked by a firewall.
+    3. Check `storage/logs/flarum.log` for transport-level errors such as authentication failures or TLS handshake problems.
+    4. Confirm that the queue is running if you use an async mail driver — emails are dispatched as queued jobs:
+       ```bash
+       php flarum queue:work
+       ```
+    5. Review failed queue jobs for failed mail dispatches:
+       ```bash
+       php flarum queue:failed
+       ```
+
+    <Tip>
+      Start with the `log` mail driver during development — it writes emails to `storage/logs/flarum.log` instead of sending them, letting you verify the content and format without a real mail server.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="Queue Jobs Stuck / Not Processing">
+    Notifications, emails, or other background tasks are queued but never delivered.
+
+    **Steps:**
+
+    1. Confirm a queue worker is actually running. With the default `sync` driver, jobs execute inline and no worker is needed — but async drivers (`database`, `redis`, etc.) require a persistent worker process:
+       ```bash
+       php flarum queue:work --sleep=3 --tries=3
+       ```
+    2. Run `php flarum info` and check the **Queue driver** line. If it shows `sync`, no worker is required.
+    3. If jobs are being processed but failing, list them:
+       ```bash
+       php flarum queue:failed
+       ```
+    4. Retry failed jobs:
+       ```bash
+       php flarum queue:retry all
+       ```
+    5. In production, use a process manager (Supervisor, systemd) to keep the worker running:
+       ```ini
+       # /etc/supervisor/conf.d/flarum-worker.conf
+       [program:flarum-worker]
+       command=php /path/to/forum/flarum queue:work --sleep=3 --tries=3 --max-time=3600
+       autostart=true
+       autorestart=true
+       user=www-data
+       ```
+  </Accordion>
+
+  <Accordion title="Search Not Returning Results">
+    The forum search box returns no results or incorrect results even when matching content exists.
+
+    **Steps:**
+
+    1. Run `php flarum info` and check the configuration — some search drivers require additional setup or external services.
+    2. Clear the cache, as stale search index data can be cached:
+       ```bash
+       php flarum cache:clear
+       ```
+    3. If you use the default database search driver, ensure the `posts` and `discussions` tables have the expected fulltext indexes. Running `php flarum migrate` will recreate them if they are missing.
+    4. If you have installed a third-party search extension (e.g., Elasticsearch or Meilisearch), verify that the external search service is running and that its connection settings in the Admin Dashboard are correct.
+    5. Check `storage/logs/flarum.log` for search-related exceptions.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Getting Further Help
+
+<Tip>
+  The [Flarum Discuss community](https://discuss.flarum.org) is the best place to ask for help when you cannot resolve an issue on your own. Before posting, include the output of `php flarum info` and the relevant section of `storage/logs/flarum.log` — this information dramatically speeds up diagnosis.
+</Tip>
+
+When reporting a bug, also include:
+
+- Your Flarum and PHP version (`php flarum info`)
+- The full error message and stack trace from `storage/logs/flarum.log`
+- A list of enabled extensions
+- Steps to reproduce the problem

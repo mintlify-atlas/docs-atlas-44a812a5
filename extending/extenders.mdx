@@ -1,0 +1,527 @@
+---
+title: "PHP extender reference guide for Flarum extensions"
+description: "Complete reference for every PHP extender in Flarum: Frontend, Routes, ApiResource, Event, Middleware, Model, Policy, Settings, Formatter, and Validator."
+---
+
+Flarum's extender pattern lets you modify core behavior without touching core files. Each extender is a plain PHP class that you instantiate and configure in your extension's `extend.php` file. When Flarum boots, it calls the `extend()` method on every registered extender, wiring your customizations into the service container. This makes extensions composable, conflict-resistant, and straightforward to reason about.
+
+All extenders live in the `Flarum\Extend` namespace. Return them from `extend.php` in an array:
+
+```php
+<?php
+
+use Flarum\Extend;
+
+return [
+    (new Extend\Frontend('forum'))->js(__DIR__.'/js/dist/forum.js'),
+    (new Extend\Event())->listen(SomeEvent::class, SomeListener::class),
+];
+```
+
+---
+
+## Frontend
+
+The `Frontend` extender registers assets and routes for a named frontend. Flarum ships three frontends: `forum`, `admin`, and `common`. Assets registered on `common` are loaded on both `forum` and `admin`.
+
+```php
+(new Extend\Frontend('forum'))
+    ->js(string $path): self
+    ->css(string $path): self
+    ->jsDirectory(string $path): self
+    ->route(string $path, string $name, callable|string|null $content = null): self
+    ->removeRoute(string $name): self
+    ->content(callable|string|null $callback, int $priority = 0): self
+    ->preloads(callable|array $preloads): self
+    ->title(string $driverClass): self
+    ->extraDocumentAttributes(array $attributes): self
+```
+
+<AccordionGroup>
+  <Accordion title="js(string $path)">
+    Registers a compiled JavaScript file to load in the frontend. Pass the absolute path to the compiled output file.
+
+    ```php
+    (new Extend\Frontend('forum'))
+        ->js(__DIR__.'/js/dist/forum.js')
+    ```
+  </Accordion>
+
+  <Accordion title="css(string $path)">
+    Registers a CSS or Less file to include in the compiled frontend stylesheet. You can call this multiple times to add multiple files.
+
+    ```php
+    (new Extend\Frontend('forum'))
+        ->css(__DIR__.'/less/forum.less')
+    ```
+  </Accordion>
+
+  <Accordion title="route(string $path, string $name, $content = null)">
+    Adds a frontend SPA route. The `$content` callback or invokable class receives a `\Flarum\Frontend\Document` and a `ServerRequestInterface` and can modify the document before rendering (for example, to inject meta tags).
+
+    ```php
+    (new Extend\Frontend('forum'))
+        ->route('/tags', 'tags', \Acme\Tags\Content\TagsPage::class)
+        ->route('/t/{slug}', 'tag', \Acme\Tags\Content\TagPage::class)
+    ```
+  </Accordion>
+
+  <Accordion title="content(callable|string $callback, int $priority = 0)">
+    Runs a callback on every page of the frontend. Use this to inject global data into the document (for example, preloaded JSON payload). Higher `$priority` values execute first.
+
+    ```php
+    (new Extend\Frontend('forum'))
+        ->content(function (\Flarum\Frontend\Document $document, $request) {
+            $document->payload['myData'] = 'value';
+        })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Routes
+
+The `Routes` extender registers backend HTTP routes under `forum`, `admin`, or `api` applications. Handlers must implement `Psr\Http\Server\RequestHandlerInterface` or be a closure.
+
+```php
+(new Extend\Routes('api'))
+    ->get(string $path, string $name, callable|string $handler): self
+    ->post(string $path, string $name, callable|string $handler): self
+    ->put(string $path, string $name, callable|string $handler): self
+    ->patch(string $path, string $name, callable|string $handler): self
+    ->delete(string $path, string $name, callable|string $handler): self
+    ->remove(string $name): self
+```
+
+<AccordionGroup>
+  <Accordion title="get / post / put / patch / delete">
+    Each method registers a route for the corresponding HTTP verb. Route names must be unique across the application — namespace them with your extension ID.
+
+    ```php
+    (new Extend\Routes('api'))
+        ->get('/acme/widgets', 'acme.widgets.index', ListWidgetsController::class)
+        ->post('/acme/widgets', 'acme.widgets.create', CreateWidgetController::class)
+        ->delete('/acme/widgets/{id}', 'acme.widgets.delete', DeleteWidgetController::class)
+    ```
+  </Accordion>
+
+  <Accordion title="remove(string $name)">
+    Removes an existing route by name. You must remove a route before you can register a replacement at the same path.
+
+    ```php
+    (new Extend\Routes('forum'))
+        ->remove('discussions')
+        ->get('/', 'discussions', MyCustomDiscussionsController::class)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## ApiResource
+
+The `ApiResource` extender modifies an existing resource class or registers a new one into Flarum's JSON:API server. Pass the fully-qualified class name of an `AbstractResource` or `AbstractDatabaseResource` subclass.
+
+```php
+(new Extend\ApiResource(\Acme\Widgets\Api\WidgetResource::class))
+    ->endpoints(callable|string $endpoints): self
+    ->endpointsBefore(string $before, callable|string $endpoints): self
+    ->endpointsAfter(string $after, callable|string $endpoints): self
+    ->removeEndpoints(array $endpoints, callable|string|null $condition = null): self
+    ->endpoint(string|array $endpointNameOrClass, callable|string $mutator): self
+    ->fields(callable|string $fields): self
+    ->fieldsBefore(string $before, callable|string $fields): self
+    ->fieldsAfter(string $after, callable|string $fields): self
+    ->removeFields(array $fields, callable|string|null $condition = null): self
+    ->field(string|array $field, callable|string $mutator): self
+    ->sorts(callable|string $sorts): self
+    ->removeSorts(array $sorts, callable|string|null $condition = null): self
+    ->sort(string|array $sort, callable|string $mutator): self
+```
+
+<AccordionGroup>
+  <Accordion title="endpoints(callable $endpoints)">
+    Adds endpoints (Index, Show, Create, Update, Delete) to the resource. The callable must return an array of endpoint objects.
+
+    ```php
+    (new Extend\ApiResource(ForumResource::class))
+        ->endpoints(fn () => [
+            Endpoint\Show::make()->addDefaultInclude(['tags']),
+        ])
+    ```
+  </Accordion>
+
+  <Accordion title="fields(callable $fields)">
+    Adds attribute and relationship fields to the resource serializer. The callable must return an array of `Field` objects from `Flarum\Api\Schema`.
+
+    ```php
+    (new Extend\ApiResource(DiscussionResource::class))
+        ->fields(fn () => [
+            Schema\Boolean::make('isPinned')
+                ->get(fn ($discussion) => (bool) $discussion->is_pinned),
+        ])
+    ```
+  </Accordion>
+
+  <Accordion title="endpoint(string|array $name, callable $mutator)">
+    Modifies an existing endpoint by name or class. The mutator receives the endpoint object and must return the modified endpoint.
+
+    ```php
+    (new Extend\ApiResource(DiscussionResource::class))
+        ->endpoint(Endpoint\Index::class, function (Endpoint\Index $endpoint) {
+            return $endpoint->addDefaultInclude(['tags', 'tags.parent']);
+        })
+    ```
+  </Accordion>
+
+  <Accordion title="sorts(callable $sorts)">
+    Adds sort options to a resource's index endpoint. The callable returns an array of `Sort` objects.
+
+    ```php
+    (new Extend\ApiResource(DiscussionResource::class))
+        ->sorts(fn () => [
+            Sort::make('lastPostedAt')->column('last_posted_at'),
+        ])
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Event
+
+The `Event` extender registers listeners and subscribers for Flarum's domain events. Events follow Laravel's event system — listeners can be closures, invokable classes, or `[Class, 'method']` pairs.
+
+```php
+(new Extend\Event())
+    ->listen(string $event, callable|string $listener): self
+    ->subscribe(string $subscriber): self
+```
+
+<AccordionGroup>
+  <Accordion title="listen(string $event, $listener)">
+    Registers a single listener for a specific event class.
+
+    ```php
+    (new Extend\Event())
+        ->listen(Discussion\Event\Started::class, function (Discussion\Event\Started $event) {
+            // React to a new discussion
+        })
+        ->listen(User\Event\Registered::class, SendWelcomeEmail::class)
+    ```
+  </Accordion>
+
+  <Accordion title="subscribe(string $subscriber)">
+    Registers an event subscriber class that can handle multiple events. Subscribers implement Laravel's subscriber interface with a `subscribe` method.
+
+    ```php
+    (new Extend\Event())
+        ->subscribe(UpdateTagMetadata::class)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Middleware
+
+The `Middleware` extender adds, removes, replaces, or repositions PSR-15 middleware in the `forum`, `admin`, or `api` stacks.
+
+```php
+(new Extend\Middleware('forum'))
+    ->add(string $middleware): self
+    ->insertBefore(string $originalMiddleware, string $newMiddleware): self
+    ->insertAfter(string $originalMiddleware, string $newMiddleware): self
+    ->replace(string $originalMiddleware, string $newMiddleware): self
+    ->remove(string $middleware): self
+```
+
+<AccordionGroup>
+  <Accordion title="add / insertBefore / insertAfter">
+    `add()` appends to the end of the middleware stack. `insertBefore()` and `insertAfter()` let you position your middleware relative to an existing one by class name.
+
+    ```php
+    (new Extend\Middleware('api'))
+        ->insertBefore(
+            \Flarum\Http\Middleware\AuthenticateWithHeader::class,
+            \Acme\MyExtension\Middleware\VerifyApiKey::class
+        )
+    ```
+  </Accordion>
+
+  <Accordion title="remove(string $middleware)">
+    Removes a middleware class from the stack entirely. Use with care — some middleware is security-critical.
+
+    ```php
+    (new Extend\Middleware('forum'))
+        ->remove(\Flarum\Http\Middleware\CheckCsrfToken::class)
+    ```
+
+    <Warning>
+    Removing CSRF or authentication middleware will introduce security vulnerabilities. Only remove middleware you fully understand.
+    </Warning>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Model
+
+The `Model` extender adds relationships and attribute casts to Eloquent models without subclassing.
+
+```php
+(new Extend\Model(\Flarum\Discussion\Discussion::class))
+    ->belongsTo(string $name, string $related, ?string $foreignKey = null, ?string $ownerKey = null): self
+    ->belongsToMany(string $name, string $related, ?string $table = null, ...): self
+    ->hasOne(string $name, string $related, ?string $foreignKey = null, ?string $localKey = null): self
+    ->hasMany(string $name, string $related, ?string $foreignKey = null, ?string $localKey = null): self
+    ->relationship(string $name, callable|string $callback): self
+    ->cast(string $attribute, string $cast): self
+    ->default(string $attribute, mixed $value): self
+```
+
+<AccordionGroup>
+  <Accordion title="belongsToMany / hasMany (common relationships)">
+    The convenience methods cover standard Eloquent relationship types. Use `relationship()` for anything more complex.
+
+    ```php
+    (new Extend\Model(\Flarum\Discussion\Discussion::class))
+        ->belongsToMany('tags', Tag::class, 'discussion_tag')
+
+    (new Extend\Model(\Flarum\Post\Post::class))
+        ->hasMany('reactions', \Acme\Reactions\Reaction::class, 'post_id')
+    ```
+  </Accordion>
+
+  <Accordion title="cast(string $attribute, string $cast)">
+    Registers a Laravel attribute cast for an extension-added column. Uses the same cast strings as Eloquent (`'boolean'`, `'integer'`, `'array'`, etc.).
+
+    ```php
+    (new Extend\Model(\Flarum\User\User::class))
+        ->cast('extra_preferences', 'array')
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Policy
+
+The `Policy` extender registers authorization policies that answer ability checks for model instances or globally. See [Authorization and Permissions](/extending/permissions) for a detailed guide.
+
+```php
+(new Extend\Policy())
+    ->modelPolicy(string $modelClass, string $policy): self
+    ->globalPolicy(string $policy): self
+```
+
+---
+
+## Notification
+
+The `Notification` extender registers a new notification type (blueprint) and optionally a custom notification driver.
+
+```php
+(new Extend\Notification())
+    ->type(string $blueprint, array $driversEnabledByDefault = []): self
+    ->driver(string $driverName, string $driver, array $typesEnabledByDefault = []): self
+    ->beforeSending(callable|string $callback): self
+```
+
+<AccordionGroup>
+  <Accordion title="type(string $blueprint, array $drivers)">
+    Registers a notification blueprint class. Pass the driver names (`alert`, `email`) that should be enabled by default for new users.
+
+    ```php
+    (new Extend\Notification())
+        ->type(\Acme\MyExt\Notification\NewMentionBlueprint::class, ['alert', 'email'])
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Settings
+
+The `Settings` extender exposes forum settings to the frontend and registers defaults without requiring a database migration.
+
+```php
+(new Extend\Settings())
+    ->serializeToForum(string $attributeName, string $key, callable|string|null $callback = null): self
+    ->default(string $key, mixed $value): self
+    ->registerLessConfigVar(string $configName, string $key, callable|string|null $callback = null): self
+    ->resetWhen(string $key, callable|string $callback): self
+    ->resetJsCacheFor(string $setting): self
+```
+
+<AccordionGroup>
+  <Accordion title="serializeToForum(string $attribute, string $key)">
+    Exposes a settings value as an attribute on the `ForumSerializer`, making it available to the frontend via `app.forum.attribute('myAttribute')`.
+
+    ```php
+    (new Extend\Settings())
+        ->serializeToForum('minPrimaryTags', 'flarum-tags.min_primary_tags')
+        ->serializeToForum('welcomeMessage', 'acme-ext.welcome_message', function ($value) {
+            return strip_tags($value);
+        })
+    ```
+  </Accordion>
+
+  <Accordion title="default(string $key, mixed $value)">
+    Registers a default value for a setting key. This is preferred over inserting defaults via a migration.
+
+    ```php
+    (new Extend\Settings())
+        ->default('acme-ext.items_per_page', 20)
+        ->default('acme-ext.enable_feature', true)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Formatter
+
+The `Formatter` extender hooks into the `s9e\TextFormatter` pipeline that Flarum uses to parse and render post content.
+
+```php
+(new Extend\Formatter())
+    ->configure(callable|string $callback): self
+    ->parse(callable|string $callback): self
+    ->unparse(callable|string $callback): self
+    ->render(callable|string $callback): self
+```
+
+<AccordionGroup>
+  <Accordion title="configure(callable $callback)">
+    Receives an `s9e\TextFormatter\Configurator` instance. Use this to add BBCode tags, disable default plugins, or register custom rendering rules.
+
+    ```php
+    (new Extend\Formatter())
+        ->configure(function (\s9e\TextFormatter\Configurator $config) {
+            $config->BBCodes->addCustom(
+                '[spoiler]{TEXT}[/spoiler]',
+                '<details><summary>Spoiler</summary><p>{TEXT}</p></details>'
+            );
+        })
+    ```
+  </Accordion>
+
+  <Accordion title="render(callable $callback)">
+    Intercepts the rendering stage. Receives the `Renderer`, context, and the XML intermediate representation. Must return the (possibly modified) XML string.
+
+    ```php
+    (new Extend\Formatter())
+        ->render(function ($renderer, $context, string $xml) {
+            return str_replace('&amp;', '&', $xml);
+        })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## User
+
+The `User` extender registers display name drivers, avatar drivers, and custom user preferences.
+
+```php
+(new Extend\User())
+    ->displayNameDriver(string $identifier, string $driver): self
+    ->avatarDriver(string $identifier, string $driver): self
+    ->permissionGroups(callable|string $callback): self
+    ->registerPreference(string $key, ?callable $transformer = null, mixed $default = null): self
+```
+
+<AccordionGroup>
+  <Accordion title="displayNameDriver(string $identifier, string $driver)">
+    Registers a class implementing `Flarum\User\DisplayName\DriverInterface` as a display name source. The admin selects the active driver in the admin panel.
+
+    ```php
+    (new Extend\User())
+        ->displayNameDriver('nickname', NicknameDriver::class)
+    ```
+  </Accordion>
+
+  <Accordion title="registerPreference(string $key, $transformer, $default)">
+    Registers a user preference key that is stored in `users.preferences` JSON column. The transformer callable coerces raw input to the correct type.
+
+    ```php
+    (new Extend\User())
+        ->registerPreference('acme.showWelcomeBanner', 'boolval', true)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## SearchDriver
+
+The `SearchDriver` extender registers a custom search driver and lets you attach searchers, filters, fulltext filters, and mutators to it. Use it to replace the default database-backed search with an external engine like Meilisearch or Elasticsearch.
+
+```php
+new Extend\SearchDriver(string $driverClass)
+```
+
+The `$driverClass` must extend `\Flarum\Search\AbstractDriver`.
+
+```php
+(new Extend\SearchDriver(\Flarum\Search\Database\DatabaseSearchDriver::class))
+    ->addSearcher(\Flarum\Discussion\Discussion::class, DiscussionSearcher::class)
+    ->addFilter(DiscussionSearcher::class, AuthorFilter::class)
+    ->setFulltext(DiscussionSearcher::class, DiscussionFulltextFilter::class)
+    ->addMutator(DiscussionSearcher::class, function (SearchState $search, SearchCriteria $criteria): void {
+        // Mutate the search query after filters are applied.
+    })
+```
+
+| Method | Signature | Description |
+|---|---|---|
+| `addSearcher()` | `(string $modelClass, string $searcherClass): self` | Register a searcher class for a model |
+| `addFilter()` | `(string $searcherClass, string $filterClass): self` | Add a filter to a searcher |
+| `replaceFilter()` | `(string $searcherClass, string $old, string $new): self` | Swap an existing filter |
+| `setFulltext()` | `(string $searcherClass, string $fulltextClass): self` | Set the fulltext filter that executes the query |
+| `addMutator()` | `(string $searcherClass, callable\|string $callback): self` | Add a callback that runs after all filters |
+
+---
+
+## ServiceProvider
+
+The `ServiceProvider` extender registers a Laravel-compatible service provider with the Flarum application. Service providers have direct access to the IoC container and are an advanced escape hatch for bindings that cannot be expressed through other extenders.
+
+<Warning>
+Service providers bypass Flarum's normal extension interface and may rely on internals that are not covered by backward compatibility guarantees. Prefer other extenders when possible.
+</Warning>
+
+```php
+(new Extend\ServiceProvider())
+    ->register(\Acme\MyExtension\MyServiceProvider::class)
+```
+
+The provider class must extend `\Flarum\Foundation\AbstractServiceProvider` or `\Illuminate\Support\ServiceProvider`.
+
+---
+
+## Validator
+
+The `Validator` extender adds or changes validation rules on existing Flarum validator classes.
+
+```php
+(new Extend\Validator(\Flarum\User\UserValidator::class))
+    ->configure(callable|string $callback): self
+```
+
+The callback receives both the `AbstractValidator` wrapper and the underlying Laravel `Validator` instance:
+
+```php
+(new Extend\Validator(\Flarum\User\UserValidator::class))
+    ->configure(function (
+        \Flarum\Foundation\AbstractValidator $flarumValidator,
+        \Illuminate\Validation\Validator $validator
+    ) {
+        $rules = $validator->getRules();
+        $rules['username'][] = 'min:4';
+        $validator->setRules($rules);
+    })
+```

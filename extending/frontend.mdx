@@ -1,0 +1,286 @@
+---
+title: "Customizing the Flarum frontend with JavaScript and CSS"
+description: "Register compiled JS and CSS assets, use the JavaScript extender system, override Mithril components, and add admin settings in a Flarum extension."
+---
+
+Flarum's frontend is a single-page application built with [Mithril.js](https://mithril.js.org/). Extensions participate in the frontend through two complementary systems: the PHP `Frontend` extender registers compiled asset files so Flarum includes them in its output bundles, and the JavaScript extender system (mirroring the PHP pattern) lets your JS code hook into routes, models, notifications, and the admin panel at runtime.
+
+## Registering assets
+
+The PHP `Frontend` extender links your compiled files to a named frontend. Flarum ships three frontends: `forum`, `admin`, and `common`. Assets registered on `common` load on both `forum` and `admin`.
+
+```php
+// extend.php
+return [
+    (new Extend\Frontend('forum'))
+        ->js(__DIR__.'/js/dist/forum.js')
+        ->css(__DIR__.'/less/forum.less'),
+
+    (new Extend\Frontend('admin'))
+        ->js(__DIR__.'/js/dist/admin.js')
+        ->css(__DIR__.'/less/admin.less'),
+
+    (new Extend\Frontend('common'))
+        ->js(__DIR__.'/js/dist/common.js'),
+];
+```
+
+<Note>
+Pass the path to the **compiled** output, not your source TypeScript or Less files. Flarum does not run your build pipeline — you compile locally with webpack and commit (or CI-publish) the `dist/` artifacts.
+</Note>
+
+### Building assets
+
+Flarum extensions use `flarum-webpack-config` to compile TypeScript/JavaScript and Less:
+
+```bash
+cd js
+npm install
+npm run build      # production build
+npm run dev        # watch mode for development
+```
+
+The standard `webpack.config.js`:
+
+```js
+const config = require('flarum-webpack-config');
+module.exports = config();
+```
+
+Compiled output lands in `js/dist/`. The webpack config creates one file per frontend: `forum.js`, `admin.js`, and `common.js` (if you have a `src/common.js` entry point).
+
+---
+
+## JavaScript entry points
+
+Each frontend has its own entry file under `js/src/`. A typical layout:
+
+```
+js/src/
+├── common/
+│   └── index.ts      # shared models and utilities
+├── forum/
+│   └── index.ts      # forum frontend extenders
+└── admin/
+    └── index.ts      # admin frontend extenders
+```
+
+The entry file imports `app` and calls `app.initializers.add()` to hook in. The string key should match your extension ID:
+
+```ts
+// js/src/forum/index.ts
+import app from 'flarum/forum/app';
+
+app.initializers.add('acme-hello-world', () => {
+    // Your extension code runs here after Flarum boots
+    console.log('Hello from acme/hello-world!');
+});
+```
+
+---
+
+## JavaScript extender system
+
+Flarum provides a set of JavaScript extender classes that mirror the PHP extender pattern. Export an array of extender instances from your entry point — Flarum applies them before the app mounts:
+
+```ts
+import app from 'flarum/forum/app';
+import { extend } from 'flarum/common/extend';
+import Extend from 'flarum/common/extenders';
+
+import WidgetPage from './components/WidgetPage';
+import WidgetModel from './models/WidgetModel';
+
+export const extend_list = [
+    new Extend.Routes()
+        .add('acme.widgets', '/widgets', WidgetPage),
+
+    new Extend.Store()
+        .add('widgets', WidgetModel),
+];
+```
+
+### Routes
+
+`Extend.Routes` registers SPA page components for paths registered via the PHP `Frontend` extender's `route()` method.
+
+```ts
+new Extend.Routes()
+    .add('acme.widgets', '/widgets', WidgetPage)
+    .add('acme.widget', '/widgets/:id', WidgetDetailPage)
+```
+
+- The first argument is the route name (must match the PHP-side name).
+- The second argument is the path pattern.
+- The third argument is a Mithril component class that extends `Page`.
+
+### Model
+
+`Extend.Model` registers attribute accessors and relationship helpers on a store model class, making the JSON:API relationships traversable:
+
+```ts
+import Discussion from 'flarum/common/models/Discussion';
+import Tag from './models/Tag';
+
+new Extend.Model(Discussion)
+    .attribute<string>('tagIds')
+    .hasMany<Tag>('tags')
+```
+
+### Notification
+
+`Extend.Notification` registers a Mithril component to render a custom notification type in the notification dropdown:
+
+```ts
+new Extend.Notification()
+    .add('tagMention', TagMentionNotification)
+```
+
+The component name must match the `type` key returned by your PHP blueprint class.
+
+### PostTypes
+
+`Extend.PostTypes` registers a component to render a custom event post type in the discussion timeline:
+
+```ts
+new Extend.PostTypes()
+    .add('discussionTagged', DiscussionTaggedPost)
+```
+
+### Admin
+
+`Extend.Admin` provides a rich API for the admin settings panel. Register settings fields, permission rows, and custom admin pages without touching admin components directly:
+
+```ts
+new Extend.Admin()
+    .setting(() => ({
+        setting: 'acme-ext.welcome_message',
+        type: 'text',
+        label: app.translator.trans('acme-ext.admin.settings.welcome_message_label'),
+    }))
+    .permission(
+        () => ({
+            permission: 'acme-ext.create_widget',
+            label: app.translator.trans('acme-ext.admin.permissions.create_widget'),
+            icon: 'fas fa-cube',
+        }),
+        'start'
+    )
+```
+
+Full `Admin` extender methods:
+
+| Method | Description |
+|---|---|
+| `setting(fn, priority?)` | Register a settings field on the extension settings page |
+| `customSetting(fn, priority?)` | Register an arbitrary Mithril component as a settings item |
+| `permission(fn, type, priority?)` | Register a permission row (`'view'`, `'start'`, `'reply'`, `'moderate'`) |
+| `page(config)` | Register a custom admin page accessible from the sidebar |
+| `replaceSetting(key, fn)` | Modify an existing setting field's configuration |
+| `replacePermission(key, fn, type)` | Modify an existing permission row's configuration |
+
+---
+
+## Component extending and overriding
+
+Flarum exposes two utilities from `@flarum/core` for modifying existing components without replacing them:
+
+- **`extend(ComponentClass, method, callback)`** — adds behavior to a method by running the callback after the original method. The callback receives the original return value as its first argument.
+- **`override(ComponentClass, method, callback)`** — completely replaces a method. The callback receives the original method as its first argument so you can call it selectively.
+
+```ts
+import { extend, override } from 'flarum/common/extend';
+import DiscussionListItem from 'flarum/forum/components/DiscussionListItem';
+
+// Append extra content after the discussion title
+extend(DiscussionListItem.prototype, 'view', function (vdom) {
+    // vdom is the Mithril vnode tree returned by the original view()
+    vdom.children.push(m('span.tag-badge', 'New'));
+    return vdom;
+});
+
+// Completely replace the avatar rendering
+override(DiscussionListItem.prototype, 'avatar', function (original) {
+    if (this.attrs.discussion.isHidden()) {
+        return null;
+    }
+    return original();
+});
+```
+
+<Warning>
+`override` completely replaces the target method. If you only need to add behavior, prefer `extend` — it is less likely to conflict with other extensions that also modify the same component.
+</Warning>
+
+---
+
+## Less and CSS theming
+
+Register Less files via the PHP `Frontend` extender. Flarum compiles them together with core styles, giving you access to all core Less variables.
+
+```php
+(new Extend\Frontend('forum'))
+    ->css(__DIR__.'/less/forum.less')
+```
+
+Inside your Less file you can reference core variables:
+
+```less
+// less/forum.less
+
+.DiscussionListItem {
+    border-left: 3px solid @primary-color;
+    padding-left: 8px;
+}
+
+.TagLabel {
+    font-size: @font-size-sm;
+    border-radius: @border-radius;
+}
+```
+
+### Exposing a Less variable from a setting
+
+Use the `Settings` extender's `registerLessConfigVar()` to drive a Less variable from an admin setting:
+
+```php
+(new Extend\Settings())
+    ->registerLessConfigVar('acme-hero-color', 'acme-ext.hero_color')
+```
+
+```less
+// Consume it in your Less file
+.Hero {
+    background-color: @acme-hero-color;
+}
+```
+
+---
+
+## Complete forum entry point example
+
+```ts
+// js/src/forum/index.ts
+import app from 'flarum/forum/app';
+import { extend } from 'flarum/common/extend';
+import Extend from 'flarum/common/extenders';
+import HeaderPrimary from 'flarum/forum/components/HeaderPrimary';
+
+import WidgetPage from './components/WidgetPage';
+import WidgetModel from './models/WidgetModel';
+import WidgetDropdown from './components/WidgetDropdown';
+
+export const extend_list = [
+    new Extend.Routes()
+        .add('acme.widgets', '/widgets', WidgetPage),
+
+    new Extend.Store()
+        .add('widgets', WidgetModel),
+];
+
+app.initializers.add('acme-hello-world', () => {
+    extend(HeaderPrimary.prototype, 'items', function (items) {
+        items.add('widgets', <WidgetDropdown />, 10);
+    });
+});
+```

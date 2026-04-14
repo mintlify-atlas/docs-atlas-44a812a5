@@ -1,0 +1,426 @@
+---
+title: 'Discussions REST API — Endpoints and Fields'
+description: 'Complete reference for Flarum discussion CRUD endpoints, request parameters, response fields, filtering, and sorting with curl examples.'
+keywords: ['flarum', 'discussions api', 'rest', 'json:api', 'crud', 'forum']
+---
+
+Discussions are the primary resource in Flarum. Each discussion has a title, an ordered stream of posts, and metadata such as participant count and last activity time. The discussions API lets you list, search, create, update, and delete discussions using standard JSON:API requests. All endpoints sit under the `/api/discussions` path and require the `application/vnd.api+json` content type for request bodies.
+
+<Note>
+  Authenticated requests must include an `Authorization: Token YOUR_API_KEY` header or a valid session cookie. See the [REST API overview](/api/rest/overview) for authentication details.
+</Note>
+
+---
+
+## GET /api/discussions
+
+Returns a paginated list of discussions visible to the requesting user, sorted by most-recent activity by default.
+
+### Query parameters
+
+<ParamField query="filter[q]" type="string">
+  Full-text search query applied to discussion titles and post content.
+</ParamField>
+
+<ParamField query="sort" type="string" default="-lastPostedAt">
+  Sort field for the result set. Prefix with `-` for descending order.
+
+  | Value | Description |
+  |-------|-------------|
+  | `-lastPostedAt` / `latest` | Most recently active first (default) |
+  | `lastPostedAt` | Oldest activity first |
+  | `-commentCount` / `top` | Most replies first |
+  | `commentCount` | Fewest replies first |
+  | `createdAt` / `oldest` | Oldest created first |
+  | `-createdAt` / `newest` | Newest created first |
+</ParamField>
+
+<ParamField query="page[offset]" type="number" default="0">
+  Number of discussions to skip before the first result.
+</ParamField>
+
+<ParamField query="page[limit]" type="number" default="20">
+  Maximum number of discussions to return.
+</ParamField>
+
+<ParamField query="include" type="string" default="user,lastPostedUser,mostRelevantPost,mostRelevantPost.user">
+  Comma-separated list of relationships to side-load. Supported values: `user`, `lastPostedUser`, `firstPost`, `firstPost.user`, `lastPost`, `mostRelevantPost`, `mostRelevantPost.user`, `posts`.
+</ParamField>
+
+### Example request
+
+```bash
+curl "https://your-forum.com/api/discussions?filter[q]=extensions&sort=latest&page[limit]=5&include=user,lastPostedUser" \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Accept: application/vnd.api+json"
+```
+
+### Example response
+
+```json
+{
+  "data": [
+    {
+      "type": "discussions",
+      "id": "42",
+      "attributes": {
+        "title": "How do I install extensions?",
+        "slug": "42-how-do-i-install-extensions",
+        "commentCount": 7,
+        "participantCount": 3,
+        "createdAt": "2024-03-01T12:00:00+00:00",
+        "lastPostedAt": "2024-03-04T09:22:00+00:00",
+        "lastPostNumber": 7,
+        "canReply": true,
+        "canRename": false,
+        "canDelete": false,
+        "canHide": false
+      },
+      "relationships": {
+        "user": { "data": { "type": "users", "id": "5" } },
+        "lastPostedUser": { "data": { "type": "users", "id": "8" } }
+      }
+    }
+  ],
+  "included": [...],
+  "links": {
+    "first": "https://your-forum.com/api/discussions?page%5Boffset%5D=0",
+    "next": "https://your-forum.com/api/discussions?page%5Boffset%5D=20"
+  }
+}
+```
+
+---
+
+## POST /api/discussions
+
+Creates a new discussion. The request must be authenticated and the actor must have the `startDiscussion` permission. Creating a discussion simultaneously creates its first post.
+
+<Warning>
+  Requires authentication. The actor must have the `startDiscussion` permission granted to their group.
+</Warning>
+
+### Request body
+
+```http
+Content-Type: application/vnd.api+json
+```
+
+<ParamField body="data.type" type="string" required>
+  Must be `"discussions"`.
+</ParamField>
+
+<ParamField body="data.attributes.title" type="string" required>
+  Discussion title. Minimum 3 characters, maximum 80 characters.
+</ParamField>
+
+<ParamField body="data.attributes.content" type="string" required>
+  Content of the first post. Maximum 63,000 characters. Supports Flarum's text formatter markup.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X POST https://your-forum.com/api/discussions \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "discussions",
+      "attributes": {
+        "title": "My first discussion",
+        "content": "Hello everyone! This is my first post."
+      }
+    }
+  }'
+```
+
+### Example response (201 Created)
+
+```json
+{
+  "data": {
+    "type": "discussions",
+    "id": "99",
+    "attributes": {
+      "title": "My first discussion",
+      "slug": "99-my-first-discussion",
+      "commentCount": 1,
+      "participantCount": 1,
+      "createdAt": "2024-06-01T14:00:00+00:00",
+      "lastPostedAt": "2024-06-01T14:00:00+00:00",
+      "lastPostNumber": 1,
+      "canReply": true,
+      "canRename": true,
+      "canDelete": true,
+      "canHide": false
+    },
+    "relationships": {
+      "user": { "data": { "type": "users", "id": "5" } },
+      "firstPost": { "data": { "type": "posts", "id": "201" } },
+      "lastPost": { "data": { "type": "posts", "id": "201" } }
+    }
+  },
+  "included": [...]
+}
+```
+
+---
+
+## GET /api/discussions/{id}
+
+Returns a single discussion by its numeric ID. You may also look up a discussion by its slug by passing `?bySlug=1` as a query parameter with the slug as the `{id}` segment.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric discussion ID, or the discussion slug when `bySlug=1` is set.
+</ParamField>
+
+### Query parameters
+
+<ParamField query="bySlug" type="boolean" default="false">
+  When set to `1`, treat the `{id}` path segment as a URL slug rather than a numeric ID.
+</ParamField>
+
+<ParamField query="include" type="string" default="user,lastPostedUser,firstPost,firstPost.discussion,firstPost.user,firstPost.user.groups,firstPost.editedUser,firstPost.hiddenUser,lastPost">
+  Comma-separated relationships to side-load.
+</ParamField>
+
+### Example request
+
+```bash
+curl "https://your-forum.com/api/discussions/42?include=user,firstPost" \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Accept: application/vnd.api+json"
+```
+
+### Example response
+
+```json
+{
+  "data": {
+    "type": "discussions",
+    "id": "42",
+    "attributes": {
+      "title": "How do I install extensions?",
+      "slug": "42-how-do-i-install-extensions",
+      "commentCount": 7,
+      "participantCount": 3,
+      "createdAt": "2024-03-01T12:00:00+00:00",
+      "lastPostedAt": "2024-03-04T09:22:00+00:00",
+      "lastPostNumber": 7,
+      "lastReadAt": "2024-03-03T08:00:00+00:00",
+      "lastReadPostNumber": 5,
+      "canReply": true,
+      "canRename": false,
+      "canDelete": false,
+      "canHide": false
+    },
+    "relationships": {
+      "user": { "data": { "type": "users", "id": "5" } },
+      "firstPost": { "data": { "type": "posts", "id": "101" } },
+      "posts": {
+        "data": [
+          { "type": "posts", "id": "101" },
+          { "type": "posts", "id": "102" }
+        ]
+      }
+    }
+  },
+  "included": [...]
+}
+```
+
+---
+
+## PATCH /api/discussions/{id}
+
+Partially updates a discussion. Fields not included in the request body are left unchanged. The actor must be authenticated and have the appropriate permission for each attribute they are modifying.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric discussion ID.
+</ParamField>
+
+### Request body
+
+<ParamField body="data.attributes.title" type="string">
+  New discussion title. Minimum 3 characters, maximum 80 characters. Requires the `rename` permission on the discussion.
+</ParamField>
+
+<ParamField body="data.attributes.isHidden" type="boolean">
+  Set to `true` to soft-hide the discussion; `false` to restore it. Requires the `hide` permission on the discussion.
+</ParamField>
+
+<ParamField body="data.attributes.lastReadPostNumber" type="number">
+  Update the authenticated user's read position in this discussion. Can be set by any authenticated user for their own read state.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X PATCH https://your-forum.com/api/discussions/42 \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "discussions",
+      "id": "42",
+      "attributes": {
+        "title": "How do I install and configure extensions?"
+      }
+    }
+  }'
+```
+
+### Example response
+
+```json
+{
+  "data": {
+    "type": "discussions",
+    "id": "42",
+    "attributes": {
+      "title": "How do I install and configure extensions?",
+      "slug": "42-how-do-i-install-and-configure-extensions",
+      "commentCount": 7
+    }
+  }
+}
+```
+
+---
+
+## DELETE /api/discussions/{id}
+
+Deletes a discussion and all of its posts. This action is permanent. The actor must have the `delete` permission on the discussion.
+
+<Warning>
+  Deletion is permanent and cannot be undone. All posts in the discussion are also removed.
+</Warning>
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric discussion ID.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X DELETE https://your-forum.com/api/discussions/42 \
+  -H "Authorization: Token YOUR_API_KEY"
+```
+
+Returns `204 No Content` on success with no response body.
+
+---
+
+## Discussion resource fields
+
+The following fields are present on discussion resource objects returned by the API.
+
+### Attributes
+
+<ResponseField name="title" type="string" required>
+  The discussion title. Between 3 and 80 characters.
+</ResponseField>
+
+<ResponseField name="slug" type="string" required>
+  URL-safe slug derived from the discussion ID and title, used in forum permalinks.
+</ResponseField>
+
+<ResponseField name="commentCount" type="integer" required>
+  Total number of visible posts in the discussion.
+</ResponseField>
+
+<ResponseField name="participantCount" type="integer" required>
+  Number of unique users who have posted in the discussion.
+</ResponseField>
+
+<ResponseField name="createdAt" type="string (ISO 8601)" required>
+  Timestamp when the discussion was created.
+</ResponseField>
+
+<ResponseField name="lastPostedAt" type="string (ISO 8601)">
+  Timestamp of the most recent post in the discussion.
+</ResponseField>
+
+<ResponseField name="lastPostNumber" type="integer">
+  Sequential post number of the most recent post.
+</ResponseField>
+
+<ResponseField name="isHidden" type="boolean">
+  Present and `true` when the discussion has been soft-hidden by a moderator. Only visible when the discussion is actually hidden.
+</ResponseField>
+
+<ResponseField name="hiddenAt" type="string (ISO 8601)">
+  Timestamp when the discussion was hidden. Only present when `isHidden` is `true`.
+</ResponseField>
+
+<ResponseField name="lastReadAt" type="string (ISO 8601)">
+  Timestamp when the authenticated user last read this discussion. Only present when a `state` record exists for the user.
+</ResponseField>
+
+<ResponseField name="lastReadPostNumber" type="integer">
+  Post number up to which the authenticated user has read. Only present when a `state` record exists for the user. Writable on PATCH to update the user's read position.
+</ResponseField>
+
+<ResponseField name="canReply" type="boolean">
+  Whether the authenticated actor has permission to post a reply.
+</ResponseField>
+
+<ResponseField name="canRename" type="boolean">
+  Whether the authenticated actor has permission to rename this discussion.
+</ResponseField>
+
+<ResponseField name="canDelete" type="boolean">
+  Whether the authenticated actor has permission to delete this discussion.
+</ResponseField>
+
+<ResponseField name="canHide" type="boolean">
+  Whether the authenticated actor has permission to hide or restore this discussion.
+</ResponseField>
+
+### Relationships
+
+<ResponseField name="user" type="object">
+  The user who started the discussion.
+
+  <Expandable title="resource linkage">
+    <ResponseField name="type" type="string">
+      Always `"users"`.
+    </ResponseField>
+    <ResponseField name="id" type="string">
+      Numeric user ID.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="firstPost" type="object">
+  The first post in the discussion (type `"posts"`).
+</ResponseField>
+
+<ResponseField name="lastPost" type="object">
+  The most recent post in the discussion (type `"posts"`).
+</ResponseField>
+
+<ResponseField name="lastPostedUser" type="object">
+  The user who wrote the most recent post (type `"users"`).
+</ResponseField>
+
+<ResponseField name="posts" type="array">
+  Array of resource linkage objects for all visible posts. Returned only on `GET /api/discussions/{id}` and when creating a discussion.
+</ResponseField>
+
+<ResponseField name="mostRelevantPost" type="object">
+  When a `filter[q]` search is active, the post most relevant to the query (type `"posts"`). Returned on list responses only.
+</ResponseField>
+
+---
+
+<Tip>
+  To retrieve posts for a discussion you can either side-load them via `include=firstPost,lastPost` on the discussion endpoint, or query `GET /api/posts?filter[discussion]={id}` to fetch the full paginated post stream.
+</Tip>

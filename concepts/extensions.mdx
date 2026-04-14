@@ -1,0 +1,119 @@
+---
+title: "Extensions: Customizing Flarum Without Hacking Core"
+description: "Learn how Flarum's extender pattern lets you add features, routes, and assets without ever modifying core files — fully composer-managed extensions."
+---
+
+Flarum's extension system is built on a single guiding principle: you should never need to edit core files. Instead of patching or monkey-patching framework code, every customisation — new routes, additional CSS, event listeners, permission rules — is expressed as a stack of *extenders* that are applied to the IoC container at boot time. Extensions are ordinary Composer packages; the forum's extension manager discovers, enables, and orders them automatically.
+
+## The ExtenderInterface
+
+Every extender implements a single method:
+
+```php
+namespace Flarum\Extend;
+
+interface ExtenderInterface
+{
+    public function extend(
+        \Illuminate\Contracts\Container\Container $container,
+        ?\Flarum\Extension\Extension $extension = null
+    ): void;
+}
+```
+
+When the application boots, `InstalledSite` iterates the extenders returned by each enabled extension's `extend.php` and calls `extend()` on each one. The extender receives the container and can bind new services, decorate existing bindings, listen for events, or register routes — all without touching the files those services live in.
+
+<Note>
+  Extenders deliberately avoid monkey-patching. Instead of replacing a class method at runtime, each extender targets a well-defined hook in the container's resolution cycle — typically via `Container::resolving()`. This means your changes compose cleanly with other extensions and survive framework upgrades.
+</Note>
+
+## Extension bootstrap file
+
+Each extension's `extend.php` returns a flat array of extender instances. This file is the only required entry point; the rest of the extension's structure (migrations, assets, JS source) is optional.
+
+```php
+<?php
+
+use Flarum\Extend;
+
+return [
+    (new Extend\Frontend('forum'))
+        ->js(__DIR__.'/js/dist/forum.js')
+        ->css(__DIR__.'/less/forum.less'),
+
+    (new Extend\Routes('api'))
+        ->get('/my-resource', 'my-resource.index', Controller\ListMyResourceController::class),
+];
+```
+
+The array may contain any number of extenders. Flarum flattens nested arrays, so you can group related extenders inside sub-arrays for readability.
+
+## Common extenders
+
+| Extender | What it does |
+|----------|-------------|
+| `Frontend($name)` | Registers JS/CSS assets and frontend routes for `forum` or `admin` |
+| `Routes($appName)` | Adds HTTP routes to the `forum`, `admin`, or `api` route collection |
+| `Event` | Subscribes listeners or subscribers to Laravel's event dispatcher |
+| `Policy` | Registers Gate policy classes for model-level authorization |
+| `ApiResource` | Adds fields, endpoints, or sort mappings to a JSON:API resource |
+| `Model` | Adds relationships or custom attributes to Eloquent models |
+| `Settings` | Serializes settings keys into the forum API document |
+| `Notification` | Registers a notification type and its email blueprint |
+| `Middleware` | Inserts PSR-15 middleware into the forum, admin, or API pipeline |
+| `ServiceProvider` | Registers a custom Laravel service provider |
+
+## Extension metadata
+
+An extension is a Composer package of type `flarum-extension`. The `composer.json` must include an `extra.flarum-extension` block:
+
+```json
+{
+    "name": "acme/flarum-hello-world",
+    "description": "A minimal Flarum extension.",
+    "type": "flarum-extension",
+    "require": {
+        "flarum/core": "^2.0"
+    },
+    "extra": {
+        "flarum-extension": {
+            "title": "Hello World",
+            "icon": {
+                "name": "fas fa-hand-wave",
+                "backgroundColor": "#3B82F6",
+                "color": "#ffffff"
+            }
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Acme\\HelloWorld\\": "src/"
+        }
+    }
+}
+```
+
+Flarum derives the extension's unique ID from the package name by stripping the `flarum-ext-` or `flarum-` prefix from the package part and joining vendor and package with a hyphen — e.g. `acme/flarum-hello-world` becomes `acme-hello-world`.
+
+## Extension lifecycle
+
+The `ExtensionManager` dispatches lifecycle events and coordinates migrations and asset publishing whenever an extension is toggled.
+
+<Steps>
+  <Step title="Enabling">
+    `Enabling` event is dispatched, then database migrations run (`up`), then static assets from the extension's `assets/` directory are copied to the public assets filesystem. The extension ID is added to the `extensions_enabled` setting and the `Enabled` event fires.
+  </Step>
+  <Step title="Boot-time extension">
+    On each subsequent request the `ExtensionServiceProvider` calls `ExtensionManager::extend()`, which iterates enabled extensions in dependency-resolved order and calls `Extension::extend()` on each one, running all its extenders.
+  </Step>
+  <Step title="Disabling">
+    `Disabling` event fires, the ID is removed from `extensions_enabled`, lifecycle extenders that implement `LifecycleInterface::onDisable()` are called, then `Disabled` fires. Migrations are **not** reversed on disable — only on uninstall.
+  </Step>
+  <Step title="Uninstalling">
+    The extension is disabled, migrations are reversed (`down`), published assets are deleted from the public filesystem, and `Uninstalled` is dispatched.
+  </Step>
+</Steps>
+
+## Dependency ordering
+
+Extensions declare dependencies on other extensions in `composer.json`'s `require` section. Flarum performs a topological sort (Kahn's algorithm) over enabled extensions before booting them, so an extension is always loaded after the extensions it depends on. Optional ordering hints can be declared under `extra.flarum-extension.optional-dependencies`.

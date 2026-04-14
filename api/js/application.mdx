@@ -1,0 +1,333 @@
+---
+title: "JavaScript Application API — @flarum/core"
+description: "Reference for the Application base class and its ForumApplication and AdminApplication subclasses that power Flarum's frontend runtime."
+---
+
+Flarum's frontend is built on a single shared `Application` instance that acts as the central registry and service locator for the entire client-side runtime. It is bootstrapped once on page load, wires together the data store, session, translator, router, and modal/alert systems, then hands control to the Mithril.js route renderer. Extensions interact with this object through the extender system or by importing the singleton directly.
+
+## Importing the app singleton
+
+The `app` object is the live `ForumApplication` or `AdminApplication` instance. Import it from the appropriate entry point rather than constructing it yourself.
+
+<Tabs>
+  <Tab title="Forum (TypeScript)">
+    ```typescript
+    import app from '@flarum/core/forum';
+
+    // app is typed as ForumApplication
+    console.log(app.forum.attribute('title'));
+    ```
+  </Tab>
+  <Tab title="Admin (TypeScript)">
+    ```typescript
+    import app from '@flarum/core/admin';
+
+    // app is typed as AdminApplication
+    const settings = app.data.settings;
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Application base class
+
+Defined in `framework/core/js/src/common/Application.tsx`.
+
+### Properties
+
+<ParamField path="forum" type="Forum">
+  The `Forum` model instance for this installation. Populated after `boot()` from the preloaded API payload. Use `app.forum.attribute(key)` to read forum-level settings such as `title`, `baseUrl`, `basePath`, `debug`, `defaultRoute`, and `colorScheme`.
+</ParamField>
+
+<ParamField path="session" type="Session">
+  Holds the current authenticated user (or `null`) and the CSRF token. Available after `boot()`.
+
+  ```typescript
+  const currentUser = app.session.user; // User | null
+  const token = app.session.csrfToken; // string
+  ```
+</ParamField>
+
+<ParamField path="store" type="Store">
+  The JSON:API data store. Pre-registered model types include `forums`, `users`, `discussions`, `posts`, `groups`, `notifications`, and `access-tokens`.
+
+  ```typescript
+  const user = app.store.getById<User>('users', '1');
+  app.store.find('discussions', { sort: '-createdAt' });
+  ```
+</ParamField>
+
+<ParamField path="translator" type="Translator">
+  The `Translator` instance used to look up localisation keys.
+
+  ```typescript
+  const label = app.translator.trans('core.forum.header.log_in');
+  ```
+</ParamField>
+
+<ParamField path="modal" type="ModalManagerState">
+  Controls which modal is currently open. Show a modal with `app.modal.show(MyModal, attrs)` and hide it with `app.modal.close()`.
+
+  ```typescript
+  import LogInModal from 'flarum/forum/components/LogInModal';
+
+  app.modal.show(LogInModal);
+  ```
+</ParamField>
+
+<ParamField path="alerts" type="AlertManagerState">
+  Shows and dismisses flash alert banners.
+
+  ```typescript
+  const key = app.alerts.show({ type: 'success' }, 'Saved!');
+  // Later:
+  app.alerts.dismiss(key);
+  ```
+</ParamField>
+
+<ParamField path="history" type="IHistory | null">
+  Navigation history abstraction. On the forum frontend this is a `History` instance; on the admin frontend it is a lightweight stub that always navigates back to the forum base URL.
+</ParamField>
+
+<ParamField path="routes" type="Record<string, FlarumGenericRoute>">
+  All registered Mithril routes keyed by a unique route name. Each entry has a `path: \`/${string}\`` and a `component`.
+</ParamField>
+
+<ParamField path="initializers" type="ItemList<(app: this) => void>">
+  An ordered list of bootstrapper callbacks. Extensions add initializers here via `app.initializers.add()` before `boot()` is called.
+</ParamField>
+
+<ParamField path="current" type="PageState">
+  The currently active page state. Use `app.current.matches(PageComponent, attrs)` to test which page is displayed.
+</ParamField>
+
+<ParamField path="previous" type="PageState">
+  The page state from before the last route change.
+</ParamField>
+
+<ParamField path="cache" type="Record<string, unknown>">
+  A plain key/value cache persisted across route changes. Useful for caching data that would otherwise require re-fetching on every navigation.
+</ParamField>
+
+<ParamField path="booted" type="boolean">
+  `true` after `boot()` has completed.
+</ParamField>
+
+<ParamField path="search" type="SearchManager">
+  Manages search gambits for the global search bar.
+</ParamField>
+
+---
+
+### Methods
+
+#### `app.boot()`
+
+```typescript
+public boot(): void
+```
+
+Runs all registered initializers, pushes the preloaded API payload into `app.store`, instantiates `app.forum` and `app.session`, then calls `app.mount()`. Called automatically by the framework — extensions should not call this manually.
+
+---
+
+#### `app.request()`
+
+```typescript
+public request<ResponseType>(options: FlarumRequestOptions<ResponseType>): Promise<ResponseType>
+```
+
+Makes an authenticated AJAX request. Automatically attaches the CSRF token, handles method-override for non-GET/POST requests, and shows error alerts on failure.
+
+<ParamField body="options" type="FlarumRequestOptions<ResponseType>" required>
+  Extends Mithril's `RequestOptions`. Key fields:
+
+  | Field | Type | Description |
+  |-------|------|-------------|
+  | `url` | `string` | Request URL (required) |
+  | `method` | `string` | HTTP method, default `"GET"` |
+  | `body` | `object` | Request body |
+  | `errorHandler` | `(error: RequestError) => void \| false \| Promise<void \| false>` | Custom error handler; return `false` to fall back to default |
+  | `modifyText` | `(responseText: string) => string` | Pre-process the raw response text before JSON parsing |
+</ParamField>
+
+```typescript
+const data = await app.request<{ data: object }>({
+  method: 'POST',
+  url: app.forum.attribute('apiUrl') + '/discussions',
+  body: { data: { type: 'discussions', attributes: { title: 'Hello' } } },
+});
+```
+
+---
+
+#### `app.route()`
+
+```typescript
+public route(name: string, params?: Record<string, unknown>): string
+```
+
+Builds a URL string for a named route, substituting path parameters and appending any remaining keys as query string parameters.
+
+```typescript
+const url = app.route('discussion', { id: '42-hello-world' });
+// => '/d/42-hello-world'
+```
+
+---
+
+#### `app.mount()`
+
+```typescript
+protected mount(basePath?: string): void
+```
+
+Mounts Mithril components into the DOM (`#modal`, `#alerts`, `#content`) and starts the route renderer. Called by `boot()`. Subclasses override this to mount additional header/footer components.
+
+---
+
+#### `app.setTitle()` / `app.setTitleCount()`
+
+```typescript
+public setTitle(title: string): void
+public setTitleCount(count: number): void
+```
+
+Updates the browser's `<title>` element. `setTitleCount` shows a numeric badge (e.g. for unread notifications): `(3) My Forum`.
+
+---
+
+#### `app.screen()`
+
+```typescript
+public screen(): FlarumScreens  // 'phone' | 'tablet' | 'desktop' | 'desktop-hd'
+```
+
+Returns the current responsive breakpoint, read from the CSS custom property `--flarum-screen`.
+
+---
+
+#### `app.preloadedApiDocument()`
+
+```typescript
+public preloadedApiDocument<M extends Model>(): ApiResponseSingle<M> | null
+public preloadedApiDocument<Ms extends Model[]>(): ApiResponsePlural<Ms[number]> | null
+```
+
+Consumes the server-side preloaded JSON:API document (available on the initial page load only). Returns `null` if the URL has changed since boot, or if already consumed.
+
+---
+
+## ForumApplication
+
+Defined in `framework/core/js/src/forum/ForumApplication.tsx`. Extends `Application`.
+
+### Additional properties
+
+<ParamField path="notificationComponents" type="Record<string, ComponentClass>">
+  Maps notification type names to the Mithril component class that renders them. The core registers `discussionRenamed` by default. Extensions add entries via the `Notification` extender.
+</ParamField>
+
+<ParamField path="postComponents" type="Record<string, ComponentClass>">
+  Maps post type names to their renderer components. Core registers `comment` and `discussionRenamed`. Extensions add entries via the `PostTypes` extender.
+</ParamField>
+
+<ParamField path="notifications" type="NotificationListState">
+  Controls the state of the notification dropdown list.
+</ParamField>
+
+<ParamField path="composer" type="ComposerState">
+  Controls the composer panel state (open/closed, content, etc.).
+</ParamField>
+
+<ParamField path="discussions" type="DiscussionListState">
+  Cached discussion list state shared between the index page and the slide-out pane.
+</ParamField>
+
+<ParamField path="pane" type="Pane | null">
+  Controls the side-pane visible on the discussion page.
+</ParamField>
+
+<ParamField path="history" type="History">
+  A `History` stack used to power the back-button in the forum header.
+</ParamField>
+
+### Additional methods
+
+#### `app.viewingDiscussion()`
+
+```typescript
+public viewingDiscussion(discussion: Discussion): boolean
+```
+
+Returns `true` when the user is currently on the `DiscussionPage` for the given discussion. Useful in components that need to know whether to highlight or skip navigation.
+
+---
+
+## AdminApplication
+
+Defined in `framework/core/js/src/admin/AdminApplication.tsx`. Extends `Application`.
+
+### Additional properties
+
+<ParamField path="data" type="AdminApplicationData">
+  Extends the base `ApplicationData` with admin-specific fields:
+
+  | Field | Type |
+  |-------|------|
+  | `extensions` | `Record<string, Extension>` |
+  | `settings` | `Record<string, string>` |
+  | `permissions` | `Record<string, string[]>` |
+  | `modelStatistics` | `Record<string, { total: number }>` |
+  | `phpVersion` | `string` |
+  | `dbDriver` | `DatabaseDriver` (`'MySQL' \| 'PostgreSQL' \| 'SQLite'`) |
+  | `dbVersion` | `string` |
+  | `queueDriver` | `string` |
+  | `sessionDriver` | `string` |
+</ParamField>
+
+<ParamField path="registry" type="AdminRegistry">
+  Internal registry that maps extension settings, permissions, and custom pages for the admin panel. Do not access directly — use the `Admin` extender instead.
+</ParamField>
+
+<ParamField path="generalIndex" type="GeneralSearchIndex">
+  Lets extensions add custom settings/permissions to the admin global search index via `Admin.generalIndexItems()`.
+</ParamField>
+
+<ParamField path="extensionCategories" type="Record<string, number>">
+  Numeric sort priorities for the built-in extension categories: `feature` (30), `theme` (20), `forum-widget` (15), `language` (10).
+</ParamField>
+
+---
+
+## Key types
+
+```typescript
+// Route definition shape
+type RouteItem<Attrs, Comp, RouteArgs> = {
+  path: `/${string}`;
+  component: NewComponent<Comp> | AsyncNewComponent<Comp>;
+  resolverClass?: new (...) => DefaultResolver<Attrs, Comp, RouteArgs>;
+};
+
+// Maintenance mode values
+enum MaintenanceMode {
+  NO_MAINTENANCE = 'none',
+  HIGH_MAINTENANCE = 'high',
+  LOW_MAINTENANCE = 'low',
+  SAFE_MODE = 'safe',
+}
+
+// Responsive breakpoints returned by app.screen()
+type FlarumScreens = 'phone' | 'tablet' | 'desktop' | 'desktop-hd';
+```
+
+<CardGroup cols={2}>
+  <Card title="JavaScript Extenders" href="/api/js/extenders">
+    Register routes, settings, permissions, and model attributes from extensions.
+  </Card>
+  <Card title="Component API" href="/api/js/components">
+    Build UI with Flarum's Mithril.js component base classes.
+  </Card>
+</CardGroup>

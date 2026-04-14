@@ -1,0 +1,327 @@
+---
+title: "Authorization and permissions in Flarum extensions"
+description: "Understand Flarum's policy-based authorization system: register model and global policies, check abilities with $actor->can(), and scope query visibility."
+---
+
+Flarum uses a Gate/Policy system inspired by Laravel's authorization but customized for forum use. Every permission check resolves through a chain of registered policies. Policies are plain PHP classes that extend `AbstractPolicy` and return one of four sentinel values. This makes authorization logic explicit, testable, and composable across extensions.
+
+## How authorization works
+
+When your code calls `$actor->can('edit', $post)`, Flarum's Gate:
+
+1. Collects all policies registered for the `Post` model (via `Policy::modelPolicy`) and all global policies (via `Policy::globalPolicy`).
+2. Calls `checkAbility($actor, 'edit', $post)` on each policy in registration order.
+3. Returns the first non-`null` result.
+4. If no policy returns a result, falls back to checking whether the actor has the `edit` permission string stored in the `permissions` table for their group.
+
+The four return values:
+
+| Sentinel | Helper method | Meaning |
+|---|---|---|
+| `ALLOW` | `$this->allow()` | Grant access; continue checking other policies |
+| `DENY` | `$this->deny()` | Deny access; continue checking other policies |
+| `FORCE_ALLOW` | `$this->forceAllow()` | Grant access; stop checking immediately |
+| `FORCE_DENY` | `$this->forceDeny()` | Deny access; stop checking immediately |
+
+Returning `null` (or nothing) means "this policy has no opinion" — the next policy in the chain is consulted.
+
+<Tip>
+Returning a plain `bool` from a policy method works too. `true` is coerced to `ALLOW` and `false` to `DENY`, which lets you write concise one-liners: `return $actor->id === $post->user_id;`
+</Tip>
+
+## Writing a policy class
+
+All policies must extend `Flarum\User\Access\AbstractPolicy`.
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Access;
+
+use Acme\HelloWorld\Widget;
+use Flarum\User\Access\AbstractPolicy;
+use Flarum\User\User;
+
+class WidgetPolicy extends AbstractPolicy
+{
+    /**
+     * Called for every ability check against a Widget instance.
+     * Return non-null to short-circuit ability-specific methods.
+     */
+    public function can(User $actor, string $ability, Widget $widget): string|bool|null
+    {
+        // Admins can always do anything
+        if ($actor->isAdmin()) {
+            return $this->forceAllow();
+        }
+
+        return null;
+    }
+
+    /**
+     * Named method — called when the ability is exactly 'edit'.
+     */
+    public function edit(User $actor, Widget $widget): string|bool|null
+    {
+        // The widget owner can always edit their own widget
+        return $actor->id === $widget->user_id;
+    }
+
+    /**
+     * Named method — called when the ability is exactly 'delete'.
+     */
+    public function delete(User $actor, Widget $widget): string|bool|null
+    {
+        // Moderators (permission string) or the owner can delete
+        if ($actor->hasPermission('acme-hello-world.moderateWidgets')) {
+            return $this->allow();
+        }
+
+        return $actor->id === $widget->user_id;
+    }
+}
+```
+
+## Model policies
+
+Register a policy class for a specific model using `Policy::modelPolicy()`. The policy is consulted whenever an ability is checked against an instance of that model:
+
+```php
+(new Extend\Policy())
+    ->modelPolicy(\Acme\HelloWorld\Widget::class, \Acme\HelloWorld\Access\WidgetPolicy::class)
+```
+
+## Global policies
+
+Global policies run on every ability check that has **no model instance** — for example, `$actor->can('startDiscussion')`. Register them with `Policy::globalPolicy()`:
+
+```php
+(new Extend\Policy())
+    ->globalPolicy(\Acme\HelloWorld\Access\GlobalPolicy::class)
+```
+
+A global policy class:
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Access;
+
+use Flarum\User\Access\AbstractPolicy;
+use Flarum\User\User;
+
+class GlobalPolicy extends AbstractPolicy
+{
+    public function can(User $actor, string $ability): ?string
+    {
+        if ($ability === 'createWidget' && $actor->hasPermission('acme-hello-world.createWidget')) {
+            return $this->allow();
+        }
+
+        return null;
+    }
+}
+```
+
+## Registering both together
+
+```php
+// extend.php
+(new Extend\Policy())
+    ->modelPolicy(\Acme\HelloWorld\Widget::class, \Acme\HelloWorld\Access\WidgetPolicy::class)
+    ->globalPolicy(\Acme\HelloWorld\Access\GlobalPolicy::class)
+```
+
+---
+
+## Checking permissions in controllers
+
+Use the `$actor` object retrieved from the request to perform authorization checks:
+
+```php
+use Flarum\Http\RequestUtil;
+
+public function handle(ServerRequestInterface $request): ResponseInterface
+{
+    $actor = RequestUtil::getActor($request);
+    $widget = Widget::findOrFail($request->getAttribute('id'));
+
+    // Throws Flarum\User\Exception\PermissionDeniedException if denied
+    $actor->assertCan('edit', $widget);
+
+    // Or check without throwing
+    if (! $actor->can('delete', $widget)) {
+        return new EmptyResponse(403);
+    }
+
+    // Check a global ability (no model)
+    $actor->assertCan('createWidget');
+
+    // Check a raw permission string
+    if ($actor->hasPermission('acme-hello-world.moderateWidgets')) {
+        // ...
+    }
+
+    // Require login (throws NotAuthenticatedException for guests)
+    $actor->assertRegistered();
+}
+```
+
+### Key methods on `User`
+
+| Method | Description |
+|---|---|
+| `$actor->can(string $ability, ?$model)` | Returns `bool` |
+| `$actor->assertCan(string $ability, ?$model)` | Throws `PermissionDeniedException` on failure |
+| `$actor->hasPermission(string $permission)` | Checks the permissions table for the actor's groups |
+| `$actor->isAdmin()` | Returns `true` if the actor is in the admin group |
+| `$actor->isGuest()` | Returns `true` for unauthenticated users |
+| `$actor->assertRegistered()` | Throws `NotAuthenticatedException` for guests |
+
+---
+
+## Query visibility scoping
+
+Policies control individual model access. For list queries you need **visibility scopers** — callbacks that apply `WHERE` clauses to filter out records the actor cannot see. Use the `ModelVisibility` extender:
+
+```php
+(new Extend\ModelVisibility(\Acme\HelloWorld\Widget::class))
+    ->scope(\Acme\HelloWorld\Access\ScopeWidgetVisibility::class)
+```
+
+The scoper class:
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Access;
+
+use Illuminate\Database\Eloquent\Builder;
+use Flarum\User\User;
+
+class ScopeWidgetVisibility
+{
+    public function __invoke(User $actor, Builder $query): void
+    {
+        // Guests only see public widgets
+        if ($actor->isGuest()) {
+            $query->where('is_public', true);
+            return;
+        }
+
+        // Registered users see public widgets and their own
+        $query->where(function (Builder $q) use ($actor) {
+            $q->where('is_public', true)
+              ->orWhere('user_id', $actor->id);
+        });
+    }
+}
+```
+
+Once a scoper is registered, `Widget::whereVisibleTo($actor)` applies it automatically. Your resource's `scope()` method should call this:
+
+```php
+public function scope(Builder $query, Context $context): void
+{
+    $query->whereVisibleTo($context->getActor());
+}
+```
+
+Use `scopeAll()` instead of `scope()` if you need the scoper to fire for all ability names, not just `view`:
+
+```php
+(new Extend\ModelVisibility(\Flarum\Discussion\Discussion::class))
+    ->scopeAll(\Acme\Tags\Access\ScopeDiscussionVisibilityForAbility::class)
+```
+
+---
+
+## Permission groups
+
+Flarum ships four built-in groups:
+
+| Group | ID | Description |
+|---|---|---|
+| Admin | 1 | Unrestricted access to everything |
+| Guest | 2 | Unauthenticated visitors |
+| Member | 3 | All registered users |
+| Mod | 4 | Forum moderators |
+
+Permissions are stored as strings in the `permissions` table, associated with a group ID. A permission string like `acme-hello-world.createWidget` is granted to one or more groups by an admin in the admin panel.
+
+<Note>
+Register your extension's permissions in the admin panel using the JavaScript `Extend.Admin` extender's `permission()` method so admins can see and configure them. See [Frontend customization](/extending/frontend) for the Admin extender API.
+</Note>
+
+---
+
+## Full example
+
+<Tabs>
+  <Tab title="extend.php">
+    ```php
+    <?php
+
+    use Flarum\Extend;
+    use Acme\HelloWorld\Access;
+
+    return [
+        (new Extend\Policy())
+            ->modelPolicy(\Acme\HelloWorld\Widget::class, Access\WidgetPolicy::class)
+            ->globalPolicy(Access\GlobalPolicy::class),
+
+        (new Extend\ModelVisibility(\Acme\HelloWorld\Widget::class))
+            ->scope(Access\ScopeWidgetVisibility::class),
+    ];
+    ```
+  </Tab>
+  <Tab title="WidgetPolicy.php">
+    ```php
+    <?php
+
+    namespace Acme\HelloWorld\Access;
+
+    use Acme\HelloWorld\Widget;
+    use Flarum\User\Access\AbstractPolicy;
+    use Flarum\User\User;
+
+    class WidgetPolicy extends AbstractPolicy
+    {
+        public function edit(User $actor, Widget $widget): string|bool|null
+        {
+            return $actor->id === $widget->user_id;
+        }
+
+        public function delete(User $actor, Widget $widget): string|bool|null
+        {
+            return $actor->hasPermission('acme-hello-world.moderateWidgets')
+                || $actor->id === $widget->user_id;
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="GlobalPolicy.php">
+    ```php
+    <?php
+
+    namespace Acme\HelloWorld\Access;
+
+    use Flarum\User\Access\AbstractPolicy;
+    use Flarum\User\User;
+
+    class GlobalPolicy extends AbstractPolicy
+    {
+        public function can(User $actor, string $ability): ?string
+        {
+            if ($ability === 'createWidget') {
+                return $actor->hasPermission('acme-hello-world.createWidget')
+                    ? $this->allow()
+                    : null;
+            }
+
+            return null;
+        }
+    }
+    ```
+  </Tab>
+</Tabs>

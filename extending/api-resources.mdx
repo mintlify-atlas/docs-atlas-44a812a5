@@ -1,0 +1,309 @@
+---
+title: "Adding API resources and custom endpoints to Flarum"
+description: "Create custom JSON:API-compliant resources using AbstractDatabaseResource, define fields and endpoints, and register them with the ApiResource extender."
+---
+
+Flarum's API is JSON:API-compliant and built on the [`tobyz/json-api-server`](https://github.com/tobyzerner/json-api-server) library. Every API resource — discussions, users, posts, tags — is a PHP class that declares its type name, model, fields, and endpoints. You can create entirely new resources or modify existing ones using the `ApiResource` extender.
+
+## Two base classes
+
+| Class | Use case |
+|---|---|
+| `AbstractDatabaseResource` | Resources backed by an Eloquent model. Provides `find`, `scope`, pagination, and CRUD out of the box. |
+| `AbstractResource` | Resources not backed by a single Eloquent model. You implement `find`, `setValue`, `saveValue`, etc. manually. |
+
+Most extension resources use `AbstractDatabaseResource`.
+
+## Creating a resource class
+
+A complete resource class for a `Widget` model:
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Api\Resource;
+
+use Acme\HelloWorld\Widget;
+use Flarum\Api\Context as FlarumContext;
+use Flarum\Api\Endpoint;
+use Flarum\Api\Resource\AbstractDatabaseResource;
+use Flarum\Api\Schema;
+use Flarum\Http\RequestUtil;
+use Illuminate\Database\Eloquent\Builder;
+use Tobyz\JsonApiServer\Context;
+
+/**
+ * @extends AbstractDatabaseResource<Widget>
+ */
+class WidgetResource extends AbstractDatabaseResource
+{
+    /**
+     * The JSON:API resource type. Appears as the "type" key in all responses.
+     */
+    public function type(): string
+    {
+        return 'widgets';
+    }
+
+    /**
+     * The Eloquent model class this resource is backed by.
+     */
+    public function model(): string
+    {
+        return Widget::class;
+    }
+
+    /**
+     * Apply visibility scoping to the base query.
+     * Always call whereVisibleTo() or manually check permissions here.
+     */
+    public function scope(Builder $query, Context $context): void
+    {
+        $query->whereVisibleTo($context->getActor());
+    }
+
+    /**
+     * Declare endpoints (HTTP operations) for this resource.
+     */
+    public function endpoints(): array
+    {
+        return [
+            Endpoint\Index::make()
+                ->paginate(),
+
+            Endpoint\Show::make(),
+
+            Endpoint\Create::make()
+                ->authenticated()
+                ->can('createWidget'),
+
+            Endpoint\Update::make()
+                ->authenticated()
+                ->can('edit'),
+
+            Endpoint\Delete::make()
+                ->authenticated()
+                ->can('delete'),
+        ];
+    }
+
+    /**
+     * Declare fields (attributes and relationships) exposed by this resource.
+     */
+    public function fields(): array
+    {
+        return [
+            Schema\Str::make('title')
+                ->requiredOnCreate()
+                ->writable(),
+
+            Schema\Str::make('description')
+                ->nullable()
+                ->writable(),
+
+            Schema\Boolean::make('isActive')
+                ->writable()
+                ->get(fn (Widget $widget) => (bool) $widget->is_active),
+
+            Schema\Integer::make('viewCount')
+                ->get(fn (Widget $widget) => $widget->view_count),
+
+            Schema\DateTime::make('createdAt'),
+
+            // Relationships
+            Schema\Relationship\ToOne::make('user')
+                ->type('users')
+                ->includable(),
+
+            Schema\Relationship\ToMany::make('tags')
+                ->type('tags')
+                ->includable(),
+        ];
+    }
+}
+```
+
+## Registering the resource
+
+Register your new resource by passing its class to the `ApiResource` extender in `extend.php`:
+
+```php
+<?php
+
+use Flarum\Extend;
+use Acme\HelloWorld\Api\Resource\WidgetResource;
+
+return [
+    new Extend\ApiResource(WidgetResource::class),
+];
+```
+
+When the resource class is not abstract, Flarum automatically adds it to `flarum.api.resources` and wires it into the JSON:API server. The resource becomes accessible at URLs determined by its `type()`:
+
+| Endpoint | Method | URL |
+|---|---|---|
+| Index | GET | `/api/widgets` |
+| Show | GET | `/api/widgets/{id}` |
+| Create | POST | `/api/widgets` |
+| Update | PATCH | `/api/widgets/{id}` |
+| Delete | DELETE | `/api/widgets/{id}` |
+
+## Endpoint configuration
+
+Each endpoint is created via a static `make()` factory. Chain authorization and include options:
+
+```php
+Endpoint\Index::make()
+    ->paginate()                           // enable offset pagination
+    ->defaultInclude(['user'])             // always include user relationship
+    ->addDefaultInclude(['tags'])          // add to existing default includes
+    ->eagerLoadWhenIncluded(['user' => ['user.groups']]) // eager load relations
+
+Endpoint\Show::make()
+    ->defaultInclude(['user', 'tags'])
+
+Endpoint\Create::make()
+    ->authenticated()                      // requires a logged-in actor
+    ->can('createWidget')                  // checks global ability
+
+Endpoint\Update::make()
+    ->authenticated()
+    ->can('edit')                          // checks ability against the model instance
+
+Endpoint\Delete::make()
+    ->authenticated()
+    ->can('delete')
+```
+
+<Note>
+`->can('createWidget')` on `Create` checks `$actor->can('createWidget')` (no model). `->can('edit')` on `Update` checks `$actor->can('edit', $widgetInstance)` against the specific record being updated.
+</Note>
+
+## Field types
+
+Flarum's `Flarum\Api\Schema` namespace provides field factories for every common type:
+
+| Class | JSON type | Use case |
+|---|---|---|
+| `Schema\Str` | string | Text attributes |
+| `Schema\Boolean` | boolean | Boolean flags |
+| `Schema\Integer` | integer | Integer counts and IDs |
+| `Schema\Number` | number | Floating-point values |
+| `Schema\DateTime` | string (ISO 8601) | Timestamps |
+| `Schema\Date` | string (date) | Date-only values |
+| `Schema\Arr` | array | JSON arrays |
+| `Schema\Relationship\ToOne` | relationship | BelongsTo / HasOne |
+| `Schema\Relationship\ToMany` | relationship | HasMany / BelongsToMany |
+
+Common field methods:
+
+```php
+Schema\Str::make('title')
+    ->requiredOnCreate()       // fails validation if missing on POST
+    ->writable()               // allow writes on both create and update
+    ->writableOnCreate()       // allow writes on POST only
+    ->writableOnUpdate()       // allow writes on PATCH only
+    ->nullable()               // allow null values
+    ->maxLength(255)           // string length validation
+    ->unique('table', 'col')   // unique constraint validation
+    ->regex('/^[a-z]+$/')      // regex validation
+    ->rule('hex_color')        // arbitrary Laravel validation rule
+    ->visible(fn ($model, $ctx) => $ctx->getActor()->isAdmin()) // conditional visibility
+    ->get(fn ($model) => $model->computed_value) // custom getter
+```
+
+## Modifying existing resources
+
+Use the `ApiResource` extender to add fields or endpoints to existing Flarum resources without creating a subclass:
+
+```php
+// Add a field to every discussion response
+(new Extend\ApiResource(\Flarum\Api\Resource\DiscussionResource::class))
+    ->fields(fn () => [
+        Schema\Boolean::make('isPinned')
+            ->get(fn ($discussion) => (bool) $discussion->is_pinned),
+    ])
+
+// Add a default include to the discussion Index endpoint
+(new Extend\ApiResource(\Flarum\Api\Resource\DiscussionResource::class))
+    ->endpoint(Endpoint\Index::class, function (Endpoint\Index $endpoint) {
+        return $endpoint->addDefaultInclude(['tags', 'tags.parent']);
+    })
+
+// Remove a field
+(new Extend\ApiResource(\Flarum\Api\Resource\UserResource::class))
+    ->removeFields(['email'])
+
+// Add a field before an existing one
+(new Extend\ApiResource(\Flarum\Api\Resource\DiscussionResource::class))
+    ->fieldsBefore('title', fn () => [
+        Schema\Str::make('prefix')->get(fn ($d) => $d->prefix),
+    ])
+```
+
+## Lifecycle hooks
+
+Override these methods in your resource class to run code at specific points in the CRUD lifecycle:
+
+```php
+/**
+ * Called before a new model is persisted.
+ */
+public function creating(object $model, Context $context): ?object
+{
+    $model->user_id = $context->getActor()->id;
+    $this->events->dispatch(new WidgetCreating($model, $context->getActor()));
+    return $model;
+}
+
+/**
+ * Called before any save (create or update).
+ */
+public function saving(object $model, Context $context): ?object
+{
+    if (! $context->creating(self::class)) {
+        $this->events->dispatch(new WidgetSaving($model, $context->getActor()));
+    }
+    return $model;
+}
+
+/**
+ * Called before a model is deleted.
+ */
+public function deleting(object $model, Context $context): void
+{
+    $this->events->dispatch(new WidgetDeleting($model, $context->getActor()));
+}
+```
+
+## Full example from the tags extension
+
+The tags extension's `TagResource` shows a real-world complete resource. It supports slugs for the `find` lookup, restricts `isRestricted` to admins, and drives `canStartDiscussion`/`canAddToDiscussion` from policy checks:
+
+```php
+public function find(string $id, Context $context): ?object
+{
+    $actor = $context->getActor();
+
+    if (is_numeric($id) && $tag = $this->query($context)->find($id)) {
+        return $tag;
+    }
+
+    return $this->slugManager->forResource(Tag::class)->fromSlug($id, $actor);
+}
+
+public function fields(): array
+{
+    return [
+        Schema\Str::make('name')->requiredOnCreate()->writable(),
+        Schema\Str::make('slug')->requiredOnCreate()->writable()
+            ->get(fn (Tag $tag) => $this->slugManager->forResource($tag::class)->toSlug($tag)),
+        Schema\Boolean::make('isRestricted')
+            ->writableOnUpdate()
+            ->visible(fn (Tag $tag, FlarumContext $ctx) => $ctx->getActor()->isAdmin()),
+        Schema\Boolean::make('canStartDiscussion')
+            ->get(fn (Tag $tag, FlarumContext $ctx) => $ctx->getActor()->can('startDiscussion', $tag)),
+        // ...
+    ];
+}
+```

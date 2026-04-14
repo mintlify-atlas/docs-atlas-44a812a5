@@ -1,122 +1,103 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "Flarum",
+  "theme": "palm",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#ea3005",
+    "light": "#f48c8a",
+    "dark": "#e5662f"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/7ea8988d-9b25-4be0-a73b-6b7e7b235eaa.png",
+  "logo": {
+    "light": "https://media.brand.dev/08f7a5f1-3374-4fdf-a534-fe377da1517f.png",
+    "dark": "https://media.brand.dev/08f7a5f1-3374-4fdf-a534-fe377da1517f.png"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/flarum/framework"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/flarum/framework"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Introduction",
             "pages": [
-              "index",
-              "quickstart",
-              "development"
+              "introduction",
+              "installation",
+              "configuration"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "concepts/architecture",
+              "concepts/extensions",
+              "concepts/frontend",
+              "concepts/api"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Extension Development",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "extending/start",
+              "extending/extenders",
+              "extending/routes",
+              "extending/frontend",
+              "extending/api-resources",
+              "extending/permissions"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Admin & Operations",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "admin/updating",
+              "admin/console-commands",
+              "admin/troubleshooting"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "PHP Extenders",
             "pages": [
-              "api-reference/introduction"
+              "api/extenders/frontend",
+              "api/extenders/routes",
+              "api/extenders/api-resource",
+              "api/extenders/event",
+              "api/extenders/middleware",
+              "api/extenders/user"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "JavaScript API",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "api/js/application",
+              "api/js/components",
+              "api/js/extenders"
+            ]
+          },
+          {
+            "group": "REST API",
+            "pages": [
+              "api/rest/overview",
+              "api/rest/discussions",
+              "api/rest/users"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

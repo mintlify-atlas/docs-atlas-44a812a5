@@ -1,0 +1,276 @@
+---
+title: 'REST API Overview — JSON:API Endpoints'
+description: 'Flarum exposes a JSON:API-compliant REST interface for managing discussions, posts, users, and more, with token and session authentication.'
+keywords: ['flarum', 'rest api', 'json:api', 'authentication', 'endpoints']
+---
+
+Flarum's REST API follows the [JSON:API 1.0 specification](https://jsonapi.org/), providing a consistent interface for reading and writing forum data. Every response uses the `application/vnd.api+json` content type, and all resource identifiers, relationships, and pagination links follow the JSON:API envelope structure. You can use the API to build integrations, automate moderation, or power headless forum experiences on top of a Flarum backend.
+
+## Base URL
+
+All API endpoints are served under the `/api` path of your forum's domain:
+
+```
+https://your-forum.com/api
+```
+
+The exact URL is returned in the `apiUrl` attribute of the forum metadata endpoint (`GET /api`).
+
+## Authentication
+
+Flarum supports three authentication modes. Include the appropriate header or cookie with every request that requires a logged-in user.
+
+<Tabs>
+  <Tab title="API token">
+    Pass a user API token in the `Authorization` header. Tokens can be created via `POST /api/token` or generated in the admin panel.
+
+    ```http
+    Authorization: Token YOUR_API_KEY
+    ```
+
+    <Note>
+      Token authentication is the recommended approach for server-to-server integrations and scripts.
+    </Note>
+  </Tab>
+  <Tab title="Session cookie">
+    Browser-based clients that have completed the standard login flow will have a session cookie set automatically. Include `credentials: 'include'` (or the equivalent) in fetch/XHR calls to send the cookie along with the request.
+
+    ```http
+    Cookie: flarum_session=SESSION_VALUE
+    ```
+  </Tab>
+  <Tab title="Guest (no auth)">
+    Some endpoints are publicly accessible without any credentials. Responses will reflect the guest permission set configured by the forum administrator.
+  </Tab>
+</Tabs>
+
+## Content-Type
+
+When sending a request body (POST or PATCH), set the `Content-Type` header to the JSON:API media type:
+
+```http
+Content-Type: application/vnd.api+json
+```
+
+Responses always carry this same content type.
+
+## Available endpoints
+
+The table below lists every REST resource exposed by Flarum core. Extensions may register additional endpoints.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api` | Forum metadata and configuration |
+| `POST` | `/api/token` | Create an authentication token |
+| `DELETE` | `/api/sessions` | Terminate all other active sessions |
+| `GET` | `/api/discussions` | List discussions (paginated) |
+| `POST` | `/api/discussions` | Create a new discussion |
+| `GET` | `/api/discussions/{id}` | Retrieve a single discussion |
+| `PATCH` | `/api/discussions/{id}` | Update a discussion |
+| `DELETE` | `/api/discussions/{id}` | Delete a discussion |
+| `GET` | `/api/posts` | List posts (paginated) |
+| `POST` | `/api/posts` | Create a new post (reply) |
+| `GET` | `/api/posts/{id}` | Retrieve a single post |
+| `PATCH` | `/api/posts/{id}` | Update a post |
+| `DELETE` | `/api/posts/{id}` | Delete a post |
+| `GET` | `/api/users` | List users (paginated) |
+| `POST` | `/api/users` | Register a new user |
+| `GET` | `/api/users/{id}` | Retrieve a user profile |
+| `PATCH` | `/api/users/{id}` | Update a user |
+| `DELETE` | `/api/users/{id}` | Delete a user account |
+| `POST` | `/api/users/{id}/avatar` | Upload a user avatar |
+| `DELETE` | `/api/users/{id}/avatar` | Remove a user avatar |
+| `POST` | `/api/users/{id}/send-confirmation` | Re-send confirmation email |
+| `GET` | `/api/groups` | List groups |
+| `POST` | `/api/groups` | Create a group |
+| `GET` | `/api/groups/{id}` | Retrieve a group |
+| `PATCH` | `/api/groups/{id}` | Update a group |
+| `DELETE` | `/api/groups/{id}` | Delete a group |
+| `POST` | `/api/groups/order` | Set group display order |
+| `GET` | `/api/notifications` | List notifications for the current user |
+| `GET` | `/api/notifications/{id}` | Retrieve a single notification |
+| `PATCH` | `/api/notifications/{id}` | Mark a notification as read |
+| `POST` | `/api/notifications/read` | Mark all notifications as read |
+| `DELETE` | `/api/notifications` | Delete all notifications for the current user |
+
+## Pagination
+
+Collection endpoints support offset-based pagination using query parameters:
+
+<ParamField query="page[offset]" type="number" default="0">
+  Number of resources to skip before the first result. Use with `page[limit]` to paginate through results.
+</ParamField>
+
+<ParamField query="page[limit]" type="number" default="20">
+  Maximum number of resources to return per page. The server may enforce a lower maximum.
+</ParamField>
+
+Responses include a `links` object with `first`, `next`, and `prev` URLs when additional pages exist.
+
+## Filtering
+
+Most list endpoints accept filter parameters to narrow results:
+
+<ParamField query="filter[q]" type="string">
+  Full-text search query. Searches discussion titles and post content on the discussions endpoint; searches usernames on the users endpoint.
+</ParamField>
+
+<ParamField query="filter[discussion]" type="string">
+  On `GET /api/posts`, restrict results to posts in a specific discussion by its numeric ID.
+</ParamField>
+
+## Sorting
+
+<ParamField query="sort" type="string">
+  Comma-separated list of sort fields. Prefix with `-` for descending order. Available sort fields vary by resource; see the individual resource pages for supported values.
+
+  **Discussions:** `lastPostedAt` (alias `-lastPostedAt` → `latest`), `commentCount` (alias `-commentCount` → `top`), `createdAt` (aliases `oldest` / `newest`)
+
+  **Posts:** `number`, `createdAt` (aliases `oldest` / `newest`)
+
+  **Users:** `username`, `commentCount`, `discussionCount`, `lastSeenAt`, `joinedAt`
+</ParamField>
+
+## Including relationships
+
+<ParamField query="include" type="string">
+  Comma-separated list of relationships to side-load in the `included` array. Available relationships vary by resource.
+
+  **Example:** `include=user,firstPost,lastPostedUser`
+</ParamField>
+
+## Response format
+
+All responses follow the standard JSON:API document structure:
+
+```json
+{
+  "data": {
+    "type": "discussions",
+    "id": "1",
+    "attributes": {
+      "title": "Welcome to the forum",
+      "commentCount": 3,
+      "createdAt": "2024-01-15T10:00:00+00:00"
+    },
+    "relationships": {
+      "user": {
+        "data": { "type": "users", "id": "1" }
+      }
+    }
+  },
+  "included": [
+    {
+      "type": "users",
+      "id": "1",
+      "attributes": {
+        "username": "admin",
+        "displayName": "Admin"
+      }
+    }
+  ]
+}
+```
+
+Collection responses wrap multiple resource objects in a `data` array and include a `links` object for pagination:
+
+```json
+{
+  "data": [...],
+  "included": [...],
+  "links": {
+    "first": "https://your-forum.com/api/discussions?page%5Boffset%5D=0",
+    "next": "https://your-forum.com/api/discussions?page%5Boffset%5D=20"
+  }
+}
+```
+
+## Example request
+
+The following example retrieves the first page of discussions, side-loading the author and first post:
+
+```bash
+curl https://your-forum.com/api/discussions?include=user,firstPost \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Accept: application/vnd.api+json"
+```
+
+Example response (abbreviated):
+
+```json
+{
+  "data": [
+    {
+      "type": "discussions",
+      "id": "42",
+      "attributes": {
+        "title": "How do I install extensions?",
+        "slug": "42-how-do-i-install-extensions",
+        "commentCount": 7,
+        "participantCount": 3,
+        "createdAt": "2024-03-01T12:00:00+00:00",
+        "lastPostedAt": "2024-03-04T09:22:00+00:00",
+        "lastPostNumber": 7
+      },
+      "relationships": {
+        "user": { "data": { "type": "users", "id": "5" } },
+        "firstPost": { "data": { "type": "posts", "id": "101" } }
+      }
+    }
+  ],
+  "included": [
+    {
+      "type": "users",
+      "id": "5",
+      "attributes": {
+        "username": "alice",
+        "displayName": "Alice"
+      }
+    }
+  ],
+  "links": {
+    "first": "https://your-forum.com/api/discussions?page%5Boffset%5D=0",
+    "next": "https://your-forum.com/api/discussions?page%5Boffset%5D=20"
+  }
+}
+```
+
+## Error responses
+
+When a request fails, the API returns an `errors` array instead of `data`:
+
+```json
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "validation_error",
+      "detail": "The title field is required.",
+      "source": { "pointer": "/data/attributes/title" }
+    }
+  ]
+}
+```
+
+Common HTTP status codes returned by the API:
+
+| Status | Meaning |
+|--------|---------|
+| `200` | Success |
+| `201` | Resource created |
+| `204` | Success, no body |
+| `401` | Not authenticated |
+| `403` | Permission denied |
+| `404` | Resource not found |
+| `422` | Validation error |
+
+## Explore resource endpoints
+
+<CardGroup cols={2}>
+  <Card title="Discussions" icon="comments" href="/api/rest/discussions">
+    CRUD endpoints, filtering, sorting, and all discussion fields.
+  </Card>
+  <Card title="Users" icon="user" href="/api/rest/users">
+    User registration, profile updates, avatar management, and all user fields.
+  </Card>
+</CardGroup>

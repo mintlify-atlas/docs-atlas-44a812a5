@@ -1,0 +1,385 @@
+---
+title: "ApiResource Extender — PHP API Reference"
+description: "Add, modify, or remove endpoints, fields, and sorts on any existing Flarum JSON:API resource class using the ApiResource PHP extender."
+keywords: ['flarum', 'api', 'resource', 'extender', 'json-api', 'fields', 'endpoints', 'php']
+---
+
+The `ApiResource` extender lets you modify an existing — or register a new — JSON:API resource class. Pass the fully-qualified class name of a resource that extends `\Flarum\Api\Resource\AbstractResource` (or `AbstractDatabaseResource`), then chain calls to add, reorder, modify, or remove its endpoints, fields, and sorts. All mutations are registered at boot time and are applied to every request that uses the resource.
+
+## Constructor
+
+```php
+new Extend\ApiResource(string $resourceClass)
+```
+
+<ParamField path="resourceClass" type="class-string<AbstractResource>" required>
+  The `::class` of the resource you want to extend. Must extend `\Flarum\Api\Resource\AbstractResource` or `\Flarum\Api\Resource\AbstractDatabaseResource`. If the class is concrete (non-abstract) and not yet registered, it is automatically added to `flarum.api.resources`.
+</ParamField>
+
+---
+
+## Endpoint methods
+
+### `endpoints()`
+
+```php
+public function endpoints(callable|string $endpoints): self
+```
+
+Append new endpoints to the resource's endpoint list.
+
+<ParamField path="endpoints" type="callable|class-string" required>
+  A callable (or invokable class) that returns an array of `\Flarum\Api\Endpoint\Endpoint` instances.
+</ParamField>
+
+```php
+use Flarum\Api\Endpoint\Endpoint;
+
+(new Extend\ApiResource(DiscussionResource::class))
+    ->endpoints(fn () => [
+        Endpoint::make('myAction')->route('POST', '/my-action'),
+    ]);
+```
+
+---
+
+### `endpointsBefore()`
+
+```php
+public function endpointsBefore(string $before, callable|string $endpoints): self
+```
+
+Insert new endpoints immediately before a named existing endpoint.
+
+<ParamField path="before" type="string" required>
+  The `name` of the endpoint to insert before.
+</ParamField>
+
+<ParamField path="endpoints" type="callable|class-string" required>
+  A callable returning an array of `Endpoint` instances.
+</ParamField>
+
+```php
+(new Extend\ApiResource(DiscussionResource::class))
+    ->endpointsBefore('update', fn () => [MyEarlyEndpoint::make()]);
+```
+
+---
+
+### `endpointsAfter()`
+
+```php
+public function endpointsAfter(string $after, callable|string $endpoints): self
+```
+
+Insert new endpoints immediately after a named existing endpoint.
+
+<ParamField path="after" type="string" required>
+  The `name` of the endpoint to insert after.
+</ParamField>
+
+<ParamField path="endpoints" type="callable|class-string" required>
+  A callable returning an array of `Endpoint` instances.
+</ParamField>
+
+```php
+(new Extend\ApiResource(DiscussionResource::class))
+    ->endpointsAfter('create', fn () => [MyFollowUpEndpoint::make()]);
+```
+
+---
+
+### `endpointsBeforeAll()`
+
+```php
+public function endpointsBeforeAll(callable|string $endpoints): self
+```
+
+Insert new endpoints at the very beginning of the endpoint list, before all existing endpoints.
+
+<ParamField path="endpoints" type="callable|class-string" required>
+  A callable returning an array of `Endpoint` instances.
+</ParamField>
+
+```php
+(new Extend\ApiResource(UserResource::class))
+    ->endpointsBeforeAll(fn () => [MyFirstEndpoint::make()]);
+```
+
+---
+
+### `removeEndpoints()`
+
+```php
+public function removeEndpoints(array $endpoints, callable|string|null $condition = null): self
+```
+
+Remove endpoints from the resource by name.
+
+<ParamField path="endpoints" type="array" required>
+  An array of endpoint name strings to remove.
+</ParamField>
+
+<ParamField path="condition" type="callable|string|null" default="null">
+  Optional callable that receives the resource instance and returns a boolean. The removal is applied only when the callable returns `true`. Omit to remove unconditionally.
+</ParamField>
+
+```php
+(new Extend\ApiResource(PostResource::class))
+    ->removeEndpoints(['delete']);
+```
+
+---
+
+### `endpoint()`
+
+```php
+public function endpoint(string|array $endpointNameOrClass, callable|string $mutator): self
+```
+
+Mutate one or more existing endpoints. The mutator receives an `Endpoint` instance (and the resource) and must return a modified `Endpoint`.
+
+<ParamField path="endpointNameOrClass" type="string|string[]" required>
+  The endpoint `name` string, its fully-qualified class name, or an array of either.
+</ParamField>
+
+<ParamField path="mutator" type="callable|class-string" required>
+  A callable accepting `(Endpoint $endpoint, Resource $resource)` and returning the modified `Endpoint`.
+</ParamField>
+
+```php
+use Flarum\Api\Endpoint\Endpoint;
+
+(new Extend\ApiResource(DiscussionResource::class))
+    ->endpoint('index', function (Endpoint $endpoint): Endpoint {
+        return $endpoint->paginate(20, 50);
+    });
+```
+
+---
+
+## Field methods
+
+### `fields()`
+
+```php
+public function fields(callable|string $fields): self
+```
+
+Append new fields to the resource's field list.
+
+<ParamField path="fields" type="callable|class-string" required>
+  A callable returning an array of `\Tobyz\JsonApiServer\Schema\Field\Field` instances.
+</ParamField>
+
+```php
+use Tobyz\JsonApiServer\Schema\Field\Attribute;
+
+(new Extend\ApiResource(UserResource::class))
+    ->fields(fn () => [
+        Attribute::make('bio')
+            ->get(fn (User $user) => $user->bio),
+    ]);
+```
+
+---
+
+### `fieldsBefore()`
+
+```php
+public function fieldsBefore(string $before, callable|string $fields): self
+```
+
+Insert new fields immediately before a named existing field.
+
+<ParamField path="before" type="string" required>
+  The `name` of the field to insert before.
+</ParamField>
+
+<ParamField path="fields" type="callable|class-string" required>
+  A callable returning an array of `Field` instances.
+</ParamField>
+
+```php
+(new Extend\ApiResource(UserResource::class))
+    ->fieldsBefore('username', fn () => [MyPrefixField::make()]);
+```
+
+---
+
+### `fieldsAfter()`
+
+```php
+public function fieldsAfter(string $after, callable|string $fields): self
+```
+
+Insert new fields immediately after a named existing field.
+
+<ParamField path="after" type="string" required>
+  The `name` of the field to insert after.
+</ParamField>
+
+<ParamField path="fields" type="callable|class-string" required>
+  A callable returning an array of `Field` instances.
+</ParamField>
+
+```php
+(new Extend\ApiResource(UserResource::class))
+    ->fieldsAfter('username', fn () => [MyExtraField::make()]);
+```
+
+---
+
+### `removeFields()`
+
+```php
+public function removeFields(array $fields, callable|string|null $condition = null): self
+```
+
+Remove fields from the resource by name.
+
+<ParamField path="fields" type="array" required>
+  An array of field name strings to remove.
+</ParamField>
+
+<ParamField path="condition" type="callable|string|null" default="null">
+  Optional callable returning a boolean. Removal is applied only when it returns `true`.
+</ParamField>
+
+```php
+(new Extend\ApiResource(PostResource::class))
+    ->removeFields(['ipAddress']);
+```
+
+---
+
+### `field()`
+
+```php
+public function field(string|array $field, callable|string $mutator): self
+```
+
+Mutate one or more existing fields. The mutator receives a `Field` instance and must return a modified `Field`.
+
+<ParamField path="field" type="string|string[]" required>
+  The field `name` string or an array of field name strings.
+</ParamField>
+
+<ParamField path="mutator" type="callable|class-string" required>
+  A callable accepting a `Field` and returning the modified `Field`.
+</ParamField>
+
+```php
+use Tobyz\JsonApiServer\Schema\Field\Field;
+
+(new Extend\ApiResource(UserResource::class))
+    ->field('bio', function (Field $field): Field {
+        return $field->writable();
+    });
+```
+
+---
+
+## Sort methods
+
+### `sorts()`
+
+```php
+public function sorts(callable|string $sorts): self
+```
+
+Append new sort options to the resource.
+
+<ParamField path="sorts" type="callable|class-string" required>
+  A callable returning an array of `\Tobyz\JsonApiServer\Schema\Sort` instances.
+</ParamField>
+
+```php
+use Tobyz\JsonApiServer\Schema\Sort;
+
+(new Extend\ApiResource(DiscussionResource::class))
+    ->sorts(fn () => [
+        Sort::make('popularity')->column('post_count'),
+    ]);
+```
+
+---
+
+### `removeSorts()`
+
+```php
+public function removeSorts(array $sorts, callable|string|null $condition = null): self
+```
+
+Remove sort options by name.
+
+<ParamField path="sorts" type="array" required>
+  An array of sort name strings to remove.
+</ParamField>
+
+<ParamField path="condition" type="callable|string|null" default="null">
+  Optional conditional callable.
+</ParamField>
+
+```php
+(new Extend\ApiResource(DiscussionResource::class))
+    ->removeSorts(['newest']);
+```
+
+---
+
+### `sort()`
+
+```php
+public function sort(string|array $sort, callable|string $mutator): self
+```
+
+Mutate one or more existing sort options. The mutator receives a `Sort` instance and must return a modified `Sort`.
+
+<ParamField path="sort" type="string|string[]" required>
+  Sort name or array of sort names.
+</ParamField>
+
+<ParamField path="mutator" type="callable|class-string" required>
+  A callable accepting a `Sort` and returning the modified `Sort`.
+</ParamField>
+
+```php
+use Tobyz\JsonApiServer\Schema\Sort;
+
+(new Extend\ApiResource(DiscussionResource::class))
+    ->sort('newest', function (Sort $sort): Sort {
+        return $sort->column('created_at');
+    });
+```
+
+---
+
+## Complete example — adding a field to an existing resource
+
+```php
+use Flarum\Extend;
+use Flarum\User\User;
+use Tobyz\JsonApiServer\Schema\Field\Attribute;
+
+return [
+    (new Extend\ApiResource(\Flarum\Api\Resource\UserResource::class))
+        // Add a readable 'bio' attribute
+        ->fields(fn () => [
+            Attribute::make('bio')
+                ->get(fn (User $user) => $user->bio)
+                ->writable()
+                ->set(fn (User $user, ?string $value) => $user->bio = $value),
+        ])
+        // Remove a field we no longer want to expose
+        ->removeFields(['avatarUrl'])
+        // Tweak an existing endpoint's pagination
+        ->endpoint('index', function (\Flarum\Api\Endpoint\Endpoint $endpoint): \Flarum\Api\Endpoint\Endpoint {
+            return $endpoint->paginate(10, 100);
+        }),
+];
+```
+
+<Note>
+  Mutator callables passed to `endpoint()`, `field()`, and `sort()` **must** return the modified object. Returning `null` or a different type will throw a `RuntimeException` at runtime.
+</Note>

@@ -1,0 +1,117 @@
+{
+  "projectType": "framework",
+  "projectName": "Flarum",
+  "projectDescription": "A delightfully simple, fast, and extensible PHP forum framework for building great communities.",
+  "theme": "palm",
+  "primaryColor": "#ea3005",
+  "lightColor": "#f48c8a",
+  "darkColor": "#e5662f",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Introduction",
+            "pages": [
+              "introduction",
+              "installation",
+              "configuration"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/extensions",
+              "concepts/frontend",
+              "concepts/api"
+            ]
+          },
+          {
+            "group": "Extension Development",
+            "pages": [
+              "extending/start",
+              "extending/extenders",
+              "extending/routes",
+              "extending/frontend",
+              "extending/api-resources",
+              "extending/permissions"
+            ]
+          },
+          {
+            "group": "Admin & Operations",
+            "pages": [
+              "admin/updating",
+              "admin/console-commands",
+              "admin/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "PHP Extenders",
+            "pages": [
+              "api/extenders/frontend",
+              "api/extenders/routes",
+              "api/extenders/api-resource",
+              "api/extenders/event",
+              "api/extenders/middleware",
+              "api/extenders/user"
+            ]
+          },
+          {
+            "group": "JavaScript API",
+            "pages": [
+              "api/js/application",
+              "api/js/components",
+              "api/js/extenders"
+            ]
+          },
+          {
+            "group": "REST API",
+            "pages": [
+              "api/rest/overview",
+              "api/rest/discussions",
+              "api/rest/users"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Powerful Extension API with 35+ PHP extenders for customizing every aspect of the forum",
+    "Dual frontend architecture: Forum and Admin panels built with Mithril.js",
+    "JSON:API compliant REST API with resource-based endpoints",
+    "Plugin system supporting CSS, JS, routes, middleware, and content injection",
+    "Built-in extensions: Tags, Subscriptions, Mentions, Likes, Flags, GDPR, Markdown, and more",
+    "Full-text search with pluggable drivers and gambit-based filtering",
+    "Multi-database support (MySQL, MariaDB, PostgreSQL, SQLite)",
+    "Real-time updates via WebSockets (Pusher/Ratchet)",
+    "Role-based permissions system with granular access control",
+    "Internationalisation and locale management"
+  ],
+  "publicApiSurface": [
+    "Flarum\\Extend\\Frontend — Add CSS, JS, routes, and content to frontend apps",
+    "Flarum\\Extend\\Routes — Register API/forum/admin HTTP routes",
+    "Flarum\\Extend\\ApiResource — Add/modify API resource endpoints and fields",
+    "Flarum\\Extend\\Event — Register event listeners",
+    "Flarum\\Extend\\Middleware — Add PSR-15 middleware to request pipeline",
+    "Flarum\\Extend\\User — Extend user display name drivers and preferences",
+    "Flarum\\Extend\\Model — Add relationships and custom columns to Eloquent models",
+    "Flarum\\Extend\\Policy — Register authorization policies",
+    "Flarum\\Extend\\Notification — Register notification types",
+    "Flarum\\Extend\\Formatter — Customize the text formatter (s9e/TextFormatter)",
+    "Flarum\\Extend\\SearchDriver — Register custom search drivers",
+    "Flarum\\Extend\\Settings — Register forum settings",
+    "Flarum\\Extend\\ServiceProvider — Bind to the IoC container",
+    "@flarum/core Application — Base JS application class for forum and admin",
+    "@flarum/core Component — Mithril component base class",
+    "@flarum/core extend — JS extender registry for modifying components and routes",
+    "REST API: /api/discussions, /api/users, /api/posts, /api/groups, /api/tags"
+  ]
+}

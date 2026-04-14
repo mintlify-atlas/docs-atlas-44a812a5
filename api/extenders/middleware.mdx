@@ -1,0 +1,212 @@
+---
+title: "Middleware Extender — PHP API Reference"
+description: "Add, replace, reorder, or remove PSR-15 middleware in Flarum's forum, admin, or API middleware pipeline using the Middleware PHP extender."
+keywords: ['flarum', 'middleware', 'psr-15', 'extender', 'pipeline', 'http', 'php']
+---
+
+The `Middleware` extender lets you manipulate the PSR-15 middleware pipeline for one of Flarum's three HTTP applications: `'forum'`, `'admin'`, or `'api'`. Every inbound HTTP request passes through the pipeline in order; each middleware can inspect or modify the request before passing it on, and can inspect or modify the response on the way back out. All middleware classes must implement `\Psr\Http\Server\MiddlewareInterface`.
+
+## Constructor
+
+```php
+new Extend\Middleware(string $frontend)
+```
+
+<ParamField path="frontend" type="string" required>
+  The name of the HTTP application whose pipeline you want to modify. Accepted values are `'forum'`, `'admin'`, and `'api'`.
+</ParamField>
+
+---
+
+## Methods
+
+### `add()`
+
+```php
+public function add(string $middleware): self
+```
+
+Append a middleware class to the end of the pipeline. The middleware runs after all previously registered middleware.
+
+<ParamField path="middleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the middleware. Must implement `\Psr\Http\Server\MiddlewareInterface`.
+</ParamField>
+
+```php
+(new Extend\Middleware('forum'))
+    ->add(AddCustomHeaderMiddleware::class);
+```
+
+---
+
+### `replace()`
+
+```php
+public function replace(string $originalMiddleware, string $newMiddleware): self
+```
+
+Swap an existing middleware class with a different one, preserving its position in the pipeline.
+
+<ParamField path="originalMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the middleware to replace, or its container binding name.
+</ParamField>
+
+<ParamField path="newMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the replacement middleware. Must implement `\Psr\Http\Server\MiddlewareInterface`.
+</ParamField>
+
+```php
+(new Extend\Middleware('api'))
+    ->replace(
+        \Flarum\Http\Middleware\StartSession::class,
+        MyCustomSessionMiddleware::class
+    );
+```
+
+---
+
+### `remove()`
+
+```php
+public function remove(string $middleware): self
+```
+
+Remove a middleware class from the pipeline entirely.
+
+<ParamField path="middleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the middleware to remove.
+</ParamField>
+
+```php
+(new Extend\Middleware('forum'))
+    ->remove(\Flarum\Http\Middleware\ReferrerPolicyHeader::class);
+```
+
+---
+
+### `insertBefore()`
+
+```php
+public function insertBefore(string $originalMiddleware, string $newMiddleware): self
+```
+
+Insert a new middleware immediately before an existing one. Use this when your middleware must execute before a specific core middleware (e.g. before authentication resolves the user).
+
+<ParamField path="originalMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` (or container binding name) of the middleware to insert before.
+</ParamField>
+
+<ParamField path="newMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the new middleware to insert. Must implement `\Psr\Http\Server\MiddlewareInterface`.
+</ParamField>
+
+```php
+(new Extend\Middleware('api'))
+    ->insertBefore(
+        \Flarum\Http\Middleware\AuthenticateWithHeader::class,
+        ApiKeyAuthMiddleware::class
+    );
+```
+
+---
+
+### `insertAfter()`
+
+```php
+public function insertAfter(string $originalMiddleware, string $newMiddleware): self
+```
+
+Insert a new middleware immediately after an existing one. Use this when your middleware depends on work done by a preceding middleware (e.g. needing the authenticated user already resolved).
+
+<ParamField path="originalMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` (or container binding name) of the middleware to insert after.
+</ParamField>
+
+<ParamField path="newMiddleware" type="class-string<MiddlewareInterface>" required>
+  The `::class` of the new middleware to insert. Must implement `\Psr\Http\Server\MiddlewareInterface`.
+</ParamField>
+
+```php
+(new Extend\Middleware('forum'))
+    ->insertAfter(
+        \Flarum\Http\Middleware\AuthenticateWithSession::class,
+        LogAuthenticatedRequestMiddleware::class
+    );
+```
+
+---
+
+## Writing a PSR-15 middleware
+
+All middleware must implement `\Psr\Http\Server\MiddlewareInterface`, which requires a single `process()` method:
+
+```php
+namespace Acme\MyExtension\Middleware;
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+class AddCustomHeaderMiddleware implements MiddlewareInterface
+{
+    public function process(
+        ServerRequestInterface $request,
+        RequestHandlerInterface $handler
+    ): ResponseInterface {
+        // Inspect or modify the request before it reaches the next middleware.
+        $request = $request->withAttribute('x-my-attr', 'value');
+
+        // Pass control to the next middleware / handler.
+        $response = $handler->handle($request);
+
+        // Inspect or modify the response on the way back.
+        return $response->withHeader('X-My-Extension', '1');
+    }
+}
+```
+
+<Note>
+  Dependencies declared in a middleware's constructor are automatically resolved by Flarum's IoC container, so you can type-hint services without manual wiring.
+</Note>
+
+---
+
+## Pipeline contexts
+
+Each named application maintains its own independent middleware stack:
+
+| Context | Handles | Common use cases |
+|---|---|---|
+| `'forum'` | All forum page requests | Branding headers, page-view tracking |
+| `'admin'` | Admin panel requests | Extra admin authentication checks |
+| `'api'` | JSON:API requests | Custom authentication schemes, rate limiting |
+
+<Warning>
+  Removing core middleware (such as `AuthenticateWithSession`) can break fundamental Flarum behaviour. Test thoroughly after any pipeline modification.
+</Warning>
+
+---
+
+## Complete example
+
+```php
+use Flarum\Extend;
+
+return [
+    // Add a custom header to all forum responses
+    (new Extend\Middleware('forum'))
+        ->add(AddCustomHeaderMiddleware::class),
+
+    // Insert a rate-limiter on the API pipeline before authentication
+    (new Extend\Middleware('api'))
+        ->insertBefore(
+            \Flarum\Http\Middleware\AuthenticateWithHeader::class,
+            RateLimiterMiddleware::class
+        ),
+
+    // Strip a core middleware from the admin pipeline
+    (new Extend\Middleware('admin'))
+        ->remove(\Flarum\Http\Middleware\ReferrerPolicyHeader::class),
+];
+```

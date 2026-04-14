@@ -1,0 +1,175 @@
+---
+title: "User Extender — PHP API Reference"
+description: "Register display name drivers, avatar drivers, dynamic group processors, and user preference keys in Flarum with the User PHP extender."
+keywords: ['flarum', 'user', 'extender', 'display-name', 'avatar', 'preferences', 'permissions', 'php']
+---
+
+The `User` extender lets you customise how Flarum resolves and presents users. You can register additional display name strategies (e.g. showing a nickname instead of a username), avatar drivers, dynamic group processors that influence permission checks without changing stored group membership, and new user preference keys that extensions can read and write.
+
+## Methods
+
+### `displayNameDriver()`
+
+```php
+public function displayNameDriver(string $identifier, string $driver): self
+```
+
+Register a new display name driver. Flarum uses display name drivers to determine the string shown as a user's name throughout the UI. The active driver is selected via the `display_name_driver` forum setting.
+
+<ParamField path="identifier" type="string" required>
+  A short, unique key for the driver (e.g. `'nickname'`). This value appears in the admin panel's driver selector.
+</ParamField>
+
+<ParamField path="driver" type="class-string<DriverInterface>" required>
+  The `::class` of the driver class. Must implement `\Flarum\User\DisplayName\DriverInterface`.
+</ParamField>
+
+```php
+(new Extend\User())
+    ->displayNameDriver('nickname', NicknameDriver::class);
+```
+
+A minimal driver implementation:
+
+```php
+namespace Acme\MyExtension\DisplayName;
+
+use Flarum\User\DisplayName\DriverInterface;
+use Flarum\User\User;
+
+class NicknameDriver implements DriverInterface
+{
+    public function displayName(User $user): string
+    {
+        return $user->nickname ?? $user->username;
+    }
+}
+```
+
+---
+
+### `avatarDriver()`
+
+```php
+public function avatarDriver(string $identifier, string $driver): self
+```
+
+Register a new avatar driver. Avatar drivers control how user avatars are resolved (e.g. from Gravatar, a CDN, or a local upload). The active driver is selected via forum settings.
+
+<ParamField path="identifier" type="string" required>
+  A short, unique key for the driver (e.g. `'gravatar'`).
+</ParamField>
+
+<ParamField path="driver" type="class-string<\Flarum\User\Avatar\DriverInterface>" required>
+  The `::class` of the driver class. Must implement `\Flarum\User\Avatar\DriverInterface`.
+</ParamField>
+
+```php
+(new Extend\User())
+    ->avatarDriver('gravatar', GravatarAvatarDriver::class);
+```
+
+---
+
+### `permissionGroups()`
+
+```php
+public function permissionGroups(callable|string $callback): self
+```
+
+Register a callback that dynamically augments the list of group IDs used when evaluating a user's permissions. This does **not** change the groups displayed on a user's profile — it only affects permission checks.
+
+<ParamField path="callback" type="callable|class-string" required>
+  A closure or invokable class accepting:
+  - `\Flarum\User\User $user` — the user whose permissions are being checked.
+  - `int[] $groupIds` — the current list of group IDs.
+
+  The callable must return a (possibly modified) `int[]` array of group IDs.
+</ParamField>
+
+```php
+use Flarum\User\User;
+
+(new Extend\User())
+    ->permissionGroups(function (User $user, array $groupIds): array {
+        // Grant the 'premium' group (id=5) to users with an active subscription.
+        if ($user->hasActiveSubscription()) {
+            $groupIds[] = 5;
+        }
+
+        return $groupIds;
+    });
+```
+
+---
+
+### `registerPreference()`
+
+```php
+public function registerPreference(string $key, ?callable $transformer = null, mixed $default = null): self
+```
+
+Declare a new user preference key. Registered preferences are stored in and retrieved from the user's `preferences` JSON column. They are also exposed through the JSON:API and can be read or written by extensions on both the server and client side.
+
+<ParamField path="key" type="string" required>
+  The unique preference key, e.g. `'acme-myExt.darkMode'`. Convention is `vendorId-extensionId.settingName` in camelCase.
+</ParamField>
+
+<ParamField path="transformer" type="callable|null" default="null">
+  An optional callable applied to the raw stored value before it is returned. Use it to cast the value to the correct PHP type (e.g. `'boolval'`, `'intval'`).
+</ParamField>
+
+<ParamField path="default" type="mixed" default="null">
+  The default value returned when the preference has never been set for a user.
+</ParamField>
+
+```php
+(new Extend\User())
+    ->registerPreference('acme-myExt.darkMode', 'boolval', false)
+    ->registerPreference('acme-myExt.postsPerPage', 'intval', 20);
+```
+
+Reading a preference in PHP:
+
+```php
+$user->getPreference('acme-myExt.darkMode'); // false by default
+```
+
+---
+
+## Complete example
+
+```php
+use Flarum\Extend;
+use Flarum\User\User;
+
+return [
+    (new Extend\User())
+        // Custom display name driver
+        ->displayNameDriver('nickname', \Acme\MyExtension\DisplayName\NicknameDriver::class)
+
+        // Custom avatar driver
+        ->avatarDriver('gravatar', \Acme\MyExtension\Avatar\GravatarDriver::class)
+
+        // Dynamic permission group processor
+        ->permissionGroups(function (User $user, array $groupIds): array {
+            if ($user->is_premium) {
+                $groupIds[] = PREMIUM_GROUP_ID;
+            }
+            return $groupIds;
+        })
+
+        // Register user preferences
+        ->registerPreference('acme-myExt.darkMode', 'boolval', false)
+        ->registerPreference('acme-myExt.postsPerPage', 'intval', 20)
+        ->registerPreference('acme-myExt.emailOnMention', 'boolval', true),
+];
+```
+
+<Note>
+  Preference keys are stored globally on the `User` model via a static array. Choose a namespaced key (e.g. prefixed with your extension ID) to avoid collisions with core or other extensions.
+</Note>
+
+<Tip>
+  To expose a preference to the JavaScript frontend, include its key in the `User` serializer's allowed attributes, typically by extending `\Flarum\Api\Resource\UserResource` with the `ApiResource` extender.
+</Tip>

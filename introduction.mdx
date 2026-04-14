@@ -1,0 +1,72 @@
+---
+title: "Flarum: Forum Framework for Modern Communities"
+description: "Flarum is a fast, extensible PHP forum framework built on Laravel and Mithril.js, designed to power modern online communities with a clean extension API."
+keywords: ["flarum", "forum software", "php forum", "mithril", "extension system", "open source forum"]
+---
+
+Flarum is open-source forum software that combines a PHP backend — built on Laravel components — with a Mithril.js single-page frontend. Unlike traditional forum platforms that rely on server-rendered pages and plugin hooks scattered throughout the codebase, Flarum is designed from the ground up around a structured extension API. Every feature of the core, from routes and middleware to frontend components and search drivers, is exposed through typed extenders that let you change behavior without modifying core files.
+
+## What makes Flarum different
+
+Flarum is designed around three principles: speed, simplicity, and extensibility. The backend is stateless and PSR-15 compliant, processing requests through a middleware pipeline. The frontend loads once and updates in place using Mithril.js, giving users a fast, app-like experience without a JavaScript build step for the server.
+
+<Note>
+  Flarum requires PHP 8.3 or higher. The frontend is pre-compiled — end users do not need Node.js to run Flarum, only extension developers do.
+</Note>
+
+## Architecture overview
+
+Flarum is split into two layers that communicate over a JSON:API-compliant REST interface.
+
+**Backend (PHP)**
+- Built on Laravel's component libraries (`illuminate/*`) without requiring the full Laravel application
+- PSR-15 middleware pipeline handles every HTTP request
+- Service providers register bindings into a Laravel IoC container
+- Database abstraction via `illuminate/database` (Eloquent ORM + query builder)
+- Queue, cache, mail, and filesystem abstractions are all swappable
+
+**Frontend (JavaScript)**
+- Single-page application powered by [Mithril.js](https://mithril.js.org/), a lightweight virtual-DOM framework
+- TypeScript-based extension development with a well-defined JavaScript extender API
+- LESS-based stylesheet compilation with hot-reloading in development
+
+<Tip>
+  Because the frontend communicates with the backend exclusively through the REST API, you can also drive Flarum programmatically from any HTTP client or build a fully custom frontend.
+</Tip>
+
+## Key features
+
+**Extension system**
+Flarum ships with 35+ PHP extenders covering routes, middleware, API resources, search, notifications, permissions, and more. Extensions are standard Composer packages with a `flarum-extension` type — they are installed, enabled, and disabled without touching core code.
+
+**REST API**
+Every resource — discussions, posts, users, tags, notifications — is accessible through a JSON:API-compliant HTTP interface. The API is the same interface the Flarum frontend uses, so everything you can do in the UI you can do programmatically.
+
+**Full-text search**
+Flarum ships with a database-backed full-text search driver out of the box. The search layer is abstracted so you can swap in Elasticsearch, Meilisearch, or a custom driver through the `SearchDriver` extender.
+
+**Real-time updates**
+The bundled `flarum/realtime` extension adds WebSocket support via Ratchet PHP, enabling live discussion updates without polling.
+
+**Multi-database support**
+Flarum supports MySQL 5.7+, MariaDB 10.3+, PostgreSQL 10+, and SQLite 3.35+. The database driver is configured at install time and can be changed by editing `config.php`.
+
+**Bundled extensions**
+A fresh Flarum install includes a curated set of extensions enabled by default: Tags, Mentions, Likes, Markdown, BBCode, Emoji, Flags, Sticky, Subscriptions, Approval, Lock, Suspend, and Statistics.
+
+## Navigation
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Flarum via Composer and walk through the web or CLI installer step by step.
+  </Card>
+  <Card title="Architecture" icon="layer-group" href="/concepts/architecture">
+    Understand the service provider system, IoC container, middleware pipeline, and request lifecycle.
+  </Card>
+  <Card title="Extensions" icon="puzzle-piece" href="/concepts/extensions">
+    Learn how extensions are structured, loaded, and how to use PHP extenders to customize Flarum.
+  </Card>
+  <Card title="REST API" icon="arrow-right-arrow-left" href="/api/rest/overview">
+    Explore the JSON:API-compliant HTTP interface for discussions, posts, users, and more.
+  </Card>
+</CardGroup>

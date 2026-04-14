@@ -1,0 +1,151 @@
+---
+title: "Frontend Architecture: Mithril.js and Component System"
+description: "How Flarum's dual Mithril.js frontend works: ForumApplication, AdminApplication, the Component base class, JS extenders, and the webpack asset pipeline."
+---
+
+Flarum ships two independent single-page applications — one for the public forum and one for the admin panel — both built on [Mithril.js](https://mithril.js.org/) and TypeScript. The PHP layer compiles and serves the assets; the JavaScript layer boots the app, registers routes, and renders components. Extensions interact with both sides: PHP extenders register asset files, while JavaScript extenders modify routes, components, and the admin settings page.
+
+## Application structure
+
+Both SPAs share a common `Application` base class (`flarum/common/Application`). Each entry point extends it:
+
+| Class | Entry point | Bound PHP context |
+|-------|-------------|-------------------|
+| `ForumApplication` (`forum/app`) | `js/src/forum/app.ts` | `ForumServiceProvider` |
+| `AdminApplication` (`admin/app`) | `js/src/admin/app.ts` | `AdminServiceProvider` |
+
+The `Application` class holds the data store, session, translator, route map, and modal/alert state. During boot it:
+
+1. Calls `bootExtensions()`, which iterates every registered extension module and runs its exported extenders.
+2. Pushes the server-preloaded API payload into the store.
+3. Mounts the Mithril router onto `#content` and the modal/alert managers onto their respective DOM nodes.
+
+```typescript
+// Simplified boot sequence (Application.tsx)
+public boot() {
+  const errors = this.initialize(); // run initializers from extensions
+  this.store.pushPayload({ data: this.data.resources });
+  this.forum = this.store.getById('forums', '1')!;
+  this.session = new Session(/* ... */);
+  this.mount(); // m.route(document.getElementById('content')!, ...)
+}
+```
+
+## Component base class
+
+All UI building blocks extend `Component`, a thin wrapper around Mithril's class component interface. The key additions over raw Mithril components are:
+
+- **`this.attrs`** — populated in `oninit` and `onbeforeupdate` by storing the vnode's attrs, so you can reference them in any method without threading the vnode through.
+- **`this.element`** — set in `oncreate` to the root DOM node, enabling jQuery-style `this.$()` lookups within the component.
+- **`static initAttrs(attrs)`** — a hook to apply default values or transform attrs before they are stored.
+- **`static component(attrs, children)`** — a convenience alternative to hyperscript: `Button.component({ className: 'primary' }, 'Save')`.
+
+```typescript
+import Component, { ComponentAttrs } from 'flarum/common/Component';
+import type Mithril from 'mithril';
+
+interface HelloAttrs extends ComponentAttrs {
+  name: string;
+}
+
+export default class HelloMessage extends Component<HelloAttrs> {
+  view(): Mithril.Children {
+    return <p>Hello, {this.attrs.name}!</p>;
+  }
+}
+```
+
+Components must implement the abstract `view()` method, which returns Mithril children (JSX or hyperscript).
+
+## JavaScript extenders
+
+The JS extender system mirrors the PHP extender pattern. An extension exports an `extend` array from its entry module; `Application.bootExtensions()` iterates that array and calls `extender.extend(app, extensionModule)` on each item.
+
+<Tabs>
+  <Tab title="Routes extender">
+    ```typescript
+    // forum/extend.ts
+    import Extend from 'flarum/common/extenders';
+    import MyPage from './components/MyPage';
+
+    export default [
+      new Extend.Routes()
+        .add('my-page', '/my-page', MyPage),
+    ];
+    ```
+  </Tab>
+  <Tab title="Admin extender">
+    ```typescript
+    // admin/extend.ts
+    import Extend from 'flarum/common/extenders';
+
+    export default [
+      new Extend.Admin()
+        .setting(() => ({
+          setting: 'acme-hello.greeting',
+          label: app.translator.trans('acme-hello.admin.settings.greeting_label'),
+          type: 'text',
+        }))
+        .permission(
+          () => ({ permission: 'acme-hello.view', label: 'View hello page' }),
+          'view'
+        ),
+    ];
+    ```
+  </Tab>
+</Tabs>
+
+The `extend` and `override` utility functions (from `flarum/common/extend`) let you mutate or replace methods on existing class prototypes at runtime:
+
+```typescript
+import { extend } from 'flarum/common/extend';
+import DiscussionListItem from 'flarum/forum/components/DiscussionListItem';
+
+// Append an element to the badges ItemList
+extend(DiscussionListItem.prototype, 'badges', function (badges) {
+  badges.add('pinned', <PinnedBadge />, 10);
+});
+```
+
+<Tip>
+  Prefer the typed JS extenders (`Routes`, `Admin`, `Model`, etc.) over direct prototype mutations where possible. They are more declarative and compose better when multiple extensions modify the same component.
+</Tip>
+
+## Asset pipeline
+
+The PHP `Frontend` extender registers JS and CSS sources against the `Assets` factory. When the page is served, Flarum resolves the compiled file URL; if the compiled output is stale or missing, `Assets` invokes the appropriate compiler to (re-)build it.
+
+```php
+// In your extension's extend.php
+(new Extend\Frontend('forum'))
+    ->js(__DIR__.'/js/dist/forum.js')
+    ->css(__DIR__.'/less/forum.less'),
+```
+
+The JavaScript source file is the compiled webpack bundle — typically `js/dist/forum.js`. Flarum wraps each bundle in a small adapter so its exports are available as `flarum.extensions['vendor-package']` in the global registry:
+
+```javascript
+var module = {};
+// ... your bundle ...
+flarum.extensions['acme-hello-world'] = module.exports;
+```
+
+On the JS side, webpack bundles are typically compiled from `js/src/forum/index.ts`:
+
+```typescript
+// js/src/forum/index.ts
+import app from 'flarum/forum/app';
+import { extend } from './extend';
+
+app.initializers.add('acme-hello-world', () => {
+  extend.forEach((e) => e.extend(app, { name: 'acme/flarum-hello-world' }));
+});
+```
+
+<Note>
+  Run `yarn build` inside the extension's `js/` directory to produce the compiled `dist/forum.js` bundle. During development use `yarn dev` for a watch mode build. The PHP layer reads the compiled file; it does not process TypeScript or JSX directly.
+</Note>
+
+## LESS and theming
+
+CSS is processed through LESS. The `LessCompiler` concatenates source files and runs them through the LESS compiler with support for variable overrides, import path resolution, and custom functions. Extensions can override core LESS variables (such as brand colours) without shipping a full stylesheet replacement.

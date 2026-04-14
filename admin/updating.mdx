@@ -1,0 +1,123 @@
+---
+title: "Updating Flarum: Core and Extensions"
+description: "Step-by-step guide to safely updating Flarum core and extensions via Composer, including migrations, cache clearing, and compatibility checks."
+---
+
+Keeping Flarum up to date ensures you receive the latest bug fixes, security patches, and new features. Updates are managed through Composer and a few console commands that handle database migrations and cache invalidation. Always take a database backup before updating, and verify extension compatibility to avoid downtime.
+
+<Warning>
+  **Back up your database before every update.** Migrations cannot always be reversed cleanly. A recent backup is your safety net if something goes wrong.
+</Warning>
+
+## Updating Flarum Core
+
+<Steps>
+  <Step title="Enable maintenance mode (optional but recommended)">
+    Put your forum in maintenance mode so users see a clean offline page rather than errors during the update. You can enable high-maintenance mode from the Admin Dashboard or by setting `'in_maintenance_mode' => true` in your `config.php`.
+  </Step>
+
+  <Step title="Update core via Composer">
+    Run the following from your forum's root directory. The `--with-dependencies` flag ensures all required packages are updated alongside `flarum/core`.
+
+    ```bash
+    composer update flarum/core --with-dependencies
+    ```
+  </Step>
+
+  <Step title="Run database migrations">
+    Apply any pending schema changes introduced by the new version.
+
+    ```bash
+    php flarum migrate
+    ```
+  </Step>
+
+  <Step title="Clear the application cache">
+    Flush all cached configuration, locale files, and compiled views.
+
+    ```bash
+    php flarum cache:clear
+    ```
+  </Step>
+
+  <Step title="Republish frontend assets">
+    Regenerate and publish JavaScript, CSS, and font assets so the browser receives updated files.
+
+    ```bash
+    php flarum assets:publish
+    ```
+
+    You may also need to clear your CDN or web server cache if static files are cached upstream.
+  </Step>
+
+  <Step title="Disable maintenance mode">
+    Re-enable your forum once all steps complete successfully.
+  </Step>
+</Steps>
+
+## Updating Individual Extensions
+
+To update a single extension without touching the rest of your packages, specify its Composer package name:
+
+```bash
+composer update vendor/package-name
+```
+
+After updating an extension, run migrations and clear the cache in case the new version includes schema changes:
+
+```bash
+php flarum migrate
+php flarum cache:clear
+```
+
+## Updating All Extensions at Once
+
+To bring all packages (core and extensions) to the latest versions allowed by your `composer.json` constraints:
+
+```bash
+composer update
+php flarum migrate
+php flarum cache:clear
+php flarum assets:publish
+```
+
+## Using the Extension Manager (GUI)
+
+If you have the **flarum/package-manager** extension installed, you can perform updates through the Admin Dashboard without touching the command line. The Extension Manager provides:
+
+- One-click minor and patch updates for individual extensions
+- A global update action to update all packages at once
+- A major-version upgrade flow that guides you through breaking changes
+
+The package manager runs the same Composer commands and migration steps under the hood, so the result is equivalent to the manual process.
+
+## Major Version Upgrades
+
+<Warning>
+  Major version upgrades (e.g., v1.x → v2.x) introduce **breaking changes** to APIs, the database schema, and extension interfaces. Do not treat them as routine updates.
+</Warning>
+
+Before a major upgrade:
+
+1. Read the official release notes and migration guide for the target version.
+2. Check every installed extension for a compatible release against the new major version.
+3. Disable incompatible extensions **before** running `composer update` to avoid dependency conflicts.
+4. Take a full database and file-system backup.
+
+<Note>
+  Extensions that have not published a compatible release for the new major version will cause Composer to fail. Use `composer why-not flarum/core <new-version>` to identify which packages are blocking the upgrade.
+</Note>
+
+## Checking Extension Compatibility
+
+Before updating, verify that your installed extensions support the target Flarum version:
+
+```bash
+composer why-not flarum/core 2.0.0
+```
+
+This lists every package preventing the upgrade. Visit the extension's repository or Discuss page to check whether a compatible version has been released.
+
+<Tip>
+  Subscribe to release announcements on [discuss.flarum.org](https://discuss.flarum.org) to be notified when new Flarum versions and compatible extension updates are available.
+</Tip>

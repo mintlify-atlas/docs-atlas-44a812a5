@@ -1,0 +1,526 @@
+---
+title: 'Users REST API — Endpoints and Fields'
+description: 'Complete reference for Flarum user endpoints, profile fields, avatar management, group assignments, and registration with curl examples.'
+keywords: ['flarum', 'users api', 'rest', 'json:api', 'registration', 'avatar', 'profile']
+---
+
+The users API provides endpoints for registering accounts, reading and updating profiles, managing avatars, and administering group membership. User resources carry profile metadata such as post counts and join time alongside permission flags that reflect what the authenticated actor can do with a given user. All endpoints sit under `/api/users` and follow the JSON:API document format.
+
+<Note>
+  Many user fields are visibility-gated: private fields such as `email`, `preferences`, and `lastSeenAt` are only returned when the authenticated actor is the user themselves or holds the appropriate administrative permissions. See the field descriptions below for details.
+</Note>
+
+---
+
+## GET /api/users
+
+Returns a paginated list of users. The actor must have the `searchUsers` permission, which is typically granted to members or administrators.
+
+### Query parameters
+
+<ParamField query="filter[q]" type="string">
+  Search query matched against usernames and display names.
+</ParamField>
+
+<ParamField query="sort" type="string" default="username">
+  Sort field for the result set. Prefix with `-` for descending order.
+
+  | Value | Description |
+  |-------|-------------|
+  | `username` | Alphabetical by username |
+  | `-username` | Reverse alphabetical |
+  | `commentCount` | Fewest posts first |
+  | `-commentCount` | Most posts first |
+  | `discussionCount` | Fewest discussions first |
+  | `-discussionCount` | Most discussions first |
+  | `joinedAt` | Oldest members first |
+  | `-joinedAt` | Newest members first |
+  | `lastSeenAt` | Requires `user.viewLastSeenAt` permission |
+</ParamField>
+
+<ParamField query="page[offset]" type="number" default="0">
+  Number of users to skip before the first result.
+</ParamField>
+
+<ParamField query="page[limit]" type="number" default="20">
+  Maximum number of users to return per page.
+</ParamField>
+
+<ParamField query="include" type="string" default="groups">
+  Comma-separated relationships to side-load. Supported value: `groups`.
+</ParamField>
+
+### Example request
+
+```bash
+curl "https://your-forum.com/api/users?filter[q]=alice&include=groups&page[limit]=10" \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Accept: application/vnd.api+json"
+```
+
+### Example response
+
+```json
+{
+  "data": [
+    {
+      "type": "users",
+      "id": "5",
+      "attributes": {
+        "username": "alice",
+        "displayName": "Alice",
+        "avatarUrl": "https://your-forum.com/assets/avatars/alice.png",
+        "slug": "5-alice",
+        "joinTime": "2023-06-15T08:00:00+00:00",
+        "discussionCount": 12,
+        "commentCount": 47,
+        "canEdit": false,
+        "canEditCredentials": false,
+        "canEditGroups": false,
+        "canDelete": false
+      },
+      "relationships": {
+        "groups": {
+          "data": [{ "type": "groups", "id": "3" }]
+        }
+      }
+    }
+  ],
+  "included": [...],
+  "links": {
+    "first": "https://your-forum.com/api/users?page%5Boffset%5D=0",
+    "next": "https://your-forum.com/api/users?page%5Boffset%5D=20"
+  }
+}
+```
+
+---
+
+## POST /api/users
+
+Registers a new user account. Public registration must be enabled in the forum settings (`allow_sign_up`), or the request must be made by an administrator.
+
+<Note>
+  When public registration is disabled, only administrators can create user accounts via this endpoint.
+</Note>
+
+### Request body
+
+<ParamField body="data.type" type="string" required>
+  Must be `"users"`.
+</ParamField>
+
+<ParamField body="data.attributes.username" type="string" required>
+  The user's username. Between 3 and 30 characters. Must match `/^(?![0-9]*$)[a-z0-9_-]+$/i` (alphanumeric plus `_` and `-`, not all-numeric). Must be unique.
+</ParamField>
+
+<ParamField body="data.attributes.email" type="string" required>
+  The user's email address. Must be a valid email and unique across all users.
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string" required>
+  The user's password. Minimum 8 characters.
+</ParamField>
+
+<ParamField body="data.attributes.token" type="string">
+  An OAuth registration token issued by a third-party provider. When provided, `username`, `email`, and `password` are not required (they may be pre-populated from the token). Used internally by the OAuth login flow.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X POST https://your-forum.com/api/users \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "users",
+      "attributes": {
+        "username": "bob",
+        "email": "bob@example.com",
+        "password": "s3cur3passw0rd"
+      }
+    }
+  }'
+```
+
+### Example response (201 Created)
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "14",
+    "attributes": {
+      "username": "bob",
+      "displayName": "bob",
+      "avatarUrl": null,
+      "slug": "14-bob",
+      "joinTime": "2024-06-01T14:00:00+00:00",
+      "discussionCount": 0,
+      "commentCount": 0,
+      "isEmailConfirmed": false
+    },
+    "relationships": {
+      "groups": { "data": [] }
+    }
+  }
+}
+```
+
+---
+
+## GET /api/users/{id}
+
+Returns a single user's profile. You may also look up a user by their URL slug by passing `?bySlug=1`.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric user ID, or the user's slug when `bySlug=1` is set.
+</ParamField>
+
+### Query parameters
+
+<ParamField query="bySlug" type="boolean" default="false">
+  When set to `1`, treat the `{id}` path segment as a slug rather than a numeric ID.
+</ParamField>
+
+<ParamField query="include" type="string" default="groups">
+  Relationships to side-load. Supported value: `groups`.
+</ParamField>
+
+### Example request
+
+```bash
+curl "https://your-forum.com/api/users/5?include=groups" \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Accept: application/vnd.api+json"
+```
+
+### Example response
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "5",
+    "attributes": {
+      "username": "alice",
+      "displayName": "Alice",
+      "avatarUrl": "https://your-forum.com/assets/avatars/alice.png",
+      "avatarSrcset": "https://your-forum.com/assets/avatars/alice@2x.png 2x",
+      "hasUploadedAvatar": true,
+      "slug": "5-alice",
+      "joinTime": "2023-06-15T08:00:00+00:00",
+      "lastSeenAt": "2024-06-01T10:00:00+00:00",
+      "discussionCount": 12,
+      "commentCount": 47,
+      "canEdit": false,
+      "canEditCredentials": false,
+      "canEditGroups": false,
+      "canDelete": false
+    },
+    "relationships": {
+      "groups": {
+        "data": [{ "type": "groups", "id": "3" }]
+      }
+    }
+  },
+  "included": [...]
+}
+```
+
+---
+
+## PATCH /api/users/{id}
+
+Updates a user's profile. The request must be authenticated. Users may update their own profile; administrators may update any user. Changing `email` requires the user to re-enter their current password in `meta.password`.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric user ID.
+</ParamField>
+
+### Request body
+
+<ParamField body="data.attributes.username" type="string">
+  New username. Requires the `editCredentials` permission on the user (or self with that permission).
+</ParamField>
+
+<ParamField body="data.attributes.email" type="string">
+  New email address. When changed by the user themselves, they must supply their current password in `meta.password`. An admin can change it directly.
+</ParamField>
+
+<ParamField body="data.attributes.password" type="string">
+  New password. Minimum 8 characters. Requires `editCredentials` permission.
+</ParamField>
+
+<ParamField body="data.attributes.isEmailConfirmed" type="boolean">
+  Mark the user's email as confirmed. Requires administrator privileges.
+</ParamField>
+
+<ParamField body="data.attributes.markedAllAsReadAt" type="string (ISO 8601)">
+  Setting this to any truthy datetime value marks all discussions as read for the authenticated user. Can only be set by the user themselves.
+</ParamField>
+
+<ParamField body="data.attributes.preferences" type="object">
+  Key-value map of user preferences (e.g. notification settings). Can only be written by the user themselves.
+</ParamField>
+
+<ParamField body="data.relationships.groups.data" type="array">
+  Array of group resource linkage objects (`{ "type": "groups", "id": "3" }`). Replaces the user's group assignments. Requires the `editGroups` permission. Non-admins cannot add or remove the administrator group (ID `1`).
+</ParamField>
+
+<ParamField body="meta.password" type="string">
+  Current password confirmation. Required when the user is changing their own `email`.
+</ParamField>
+
+### Example request — update username
+
+```bash
+curl -X PATCH https://your-forum.com/api/users/5 \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "users",
+      "id": "5",
+      "attributes": {
+        "username": "alice_updated"
+      }
+    }
+  }'
+```
+
+### Example request — change own email
+
+```bash
+curl -X PATCH https://your-forum.com/api/users/5 \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -H "Content-Type: application/vnd.api+json" \
+  -d '{
+    "data": {
+      "type": "users",
+      "id": "5",
+      "attributes": {
+        "email": "alice_new@example.com"
+      }
+    },
+    "meta": {
+      "password": "current_password_here"
+    }
+  }'
+```
+
+---
+
+## DELETE /api/users/{id}
+
+Permanently deletes a user account. The actor must have the `delete` permission on the target user.
+
+<Warning>
+  Deletion is permanent. The user's account, login providers, and associated data will be removed.
+</Warning>
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric user ID.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X DELETE https://your-forum.com/api/users/14 \
+  -H "Authorization: Token YOUR_API_KEY"
+```
+
+Returns `204 No Content` on success.
+
+---
+
+## POST /api/users/{id}/avatar
+
+Uploads a new avatar image for the user. The request body must use `multipart/form-data` encoding with the image in a field named `avatar`.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric user ID.
+</ParamField>
+
+### Request body
+
+<ParamField body="avatar" type="file" required>
+  Image file to use as the avatar. Must be a valid image (JPEG, PNG, GIF, or WebP). The server enforces a maximum file size defined in the forum settings.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X POST https://your-forum.com/api/users/5/avatar \
+  -H "Authorization: Token YOUR_API_KEY" \
+  -F "avatar=@/path/to/photo.jpg"
+```
+
+### Example response
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "5",
+    "attributes": {
+      "avatarUrl": "https://your-forum.com/assets/avatars/5_abc123.png",
+      "avatarSrcset": "https://your-forum.com/assets/avatars/5_abc123@2x.png 2x",
+      "hasUploadedAvatar": true
+    }
+  }
+}
+```
+
+---
+
+## DELETE /api/users/{id}/avatar
+
+Removes the user's uploaded avatar and resets it to the default (initials-based) avatar.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Numeric user ID.
+</ParamField>
+
+### Example request
+
+```bash
+curl -X DELETE "https://your-forum.com/api/users/5/avatar" \
+  -H "Authorization: Token YOUR_API_KEY"
+```
+
+### Example response
+
+```json
+{
+  "data": {
+    "type": "users",
+    "id": "5",
+    "attributes": {
+      "avatarUrl": null,
+      "hasUploadedAvatar": false
+    }
+  }
+}
+```
+
+---
+
+## User resource fields
+
+### Attributes
+
+<ResponseField name="username" type="string" required>
+  The user's unique login handle. Between 3 and 30 characters.
+</ResponseField>
+
+<ResponseField name="displayName" type="string" required>
+  The name shown in the forum UI. May differ from `username` when a display name extension is active.
+</ResponseField>
+
+<ResponseField name="avatarUrl" type="string">
+  URL of the user's avatar image. `null` when no avatar has been uploaded.
+</ResponseField>
+
+<ResponseField name="avatarSrcset" type="string">
+  `srcset` string for HiDPI avatar variants (e.g. `"...@2x.png 2x"`). Present when HiDPI avatars are available.
+</ResponseField>
+
+<ResponseField name="hasUploadedAvatar" type="boolean">
+  `true` when the user has uploaded a custom avatar; `false` when using the default initials avatar.
+</ResponseField>
+
+<ResponseField name="slug" type="string" required>
+  URL-safe slug for the user's profile page, combining the user ID and username.
+</ResponseField>
+
+<ResponseField name="joinTime" type="string (ISO 8601)" required>
+  Timestamp when the user registered.
+</ResponseField>
+
+<ResponseField name="discussionCount" type="integer" required>
+  Total number of discussions started by the user.
+</ResponseField>
+
+<ResponseField name="commentCount" type="integer" required>
+  Total number of posts written by the user.
+</ResponseField>
+
+<ResponseField name="lastSeenAt" type="string (ISO 8601)">
+  Timestamp of the user's most recent activity. Only returned when the user has `discloseOnline` enabled in their preferences, or when the actor has the `viewLastSeenAt` permission.
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  The user's email address. Only visible to the user themselves or actors with `editCredentials` permission.
+</ResponseField>
+
+<ResponseField name="isEmailConfirmed" type="boolean">
+  Whether the user has confirmed their email address. Only visible to the user themselves or actors with `editCredentials` permission.
+</ResponseField>
+
+<ResponseField name="isAdmin" type="boolean">
+  Whether the authenticated actor is an administrator. Only returned when the actor is viewing their own profile.
+</ResponseField>
+
+<ResponseField name="unreadNotificationCount" type="integer">
+  Number of unread notifications. Only returned when the actor is viewing their own profile.
+</ResponseField>
+
+<ResponseField name="newNotificationCount" type="integer">
+  Number of notifications received since the actor last checked. Only returned when the actor is viewing their own profile.
+</ResponseField>
+
+<ResponseField name="markedAllAsReadAt" type="string (ISO 8601)">
+  Timestamp when the user last marked all discussions as read. Only returned when the actor is viewing their own profile.
+</ResponseField>
+
+<ResponseField name="preferences" type="object">
+  User preference key-value map (notification toggles, locale, etc.). Only returned when the actor is viewing their own profile.
+</ResponseField>
+
+<ResponseField name="canEdit" type="boolean">
+  Whether the authenticated actor has general edit permission for this user.
+</ResponseField>
+
+<ResponseField name="canEditCredentials" type="boolean">
+  Whether the authenticated actor can change this user's username, email, or password.
+</ResponseField>
+
+<ResponseField name="canEditGroups" type="boolean">
+  Whether the authenticated actor can modify this user's group membership.
+</ResponseField>
+
+<ResponseField name="canDelete" type="boolean">
+  Whether the authenticated actor can delete this user account.
+</ResponseField>
+
+### Relationships
+
+<ResponseField name="groups" type="array">
+  Array of group resource linkage objects for the user's group memberships.
+
+  <Expandable title="resource linkage">
+    <ResponseField name="type" type="string">
+      Always `"groups"`.
+    </ResponseField>
+    <ResponseField name="id" type="string">
+      Numeric group ID.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+<Tip>
+  To re-send a confirmation email to a user who has not yet verified their address, use `POST /api/users/{id}/send-confirmation`. This requires administrative privileges.
+</Tip>

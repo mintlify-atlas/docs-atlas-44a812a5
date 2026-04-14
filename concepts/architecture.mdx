@@ -1,0 +1,102 @@
+---
+title: "Flarum Architecture Overview"
+description: "Explore Flarum's layered PHP architecture: IoC container, service providers, PSR-15 middleware pipeline, and three HTTP application contexts."
+---
+
+Flarum is built on a layered architecture that separates concerns cleanly: the PHP core bootstraps an IoC container, service providers register bindings, and a PSR-15 middleware pipeline dispatches requests to one of three application contexts — Forum, Admin, or API. Frontend assets are compiled separately through a LESS/JS pipeline. Understanding how these layers fit together makes the extension and customization model much easier to reason about.
+
+## Application bootstrap
+
+The entry point for every HTTP request is `Flarum\Http\Server`, which delegates to a `SiteInterface` implementation. For a fully installed forum that is `InstalledSite`, which wires up the IoC container and registers all service providers before handing a request handler back to the PSR-15 runner.
+
+```php
+// public/index.php (simplified)
+$site = new InstalledSite(
+    new Paths(__DIR__.'/../'),
+    Config::fromArray(include __DIR__.'/../config.php')
+);
+
+(new Server($site))->listen();
+```
+
+<Steps>
+  <Step title="InstalledSite::bootLaravel()">
+    Creates an `Application` instance (an `Illuminate\Container\Container` subclass), binds environment config, logger, and cache, then registers every core service provider — `ApiServiceProvider`, `ForumServiceProvider`, `FrontendServiceProvider`, and roughly 20 others.
+  </Step>
+  <Step title="Extenders applied">
+    Just before `$app->boot()` is called, each `ExtenderInterface` collected from `extend.php` files is iterated and allowed to modify container bindings. This is where enabled extensions and site-level customisations take effect.
+  </Step>
+  <Step title="Application::boot()">
+    Fires `bootingCallbacks`, calls `boot()` on every registered service provider, marks the application as booted, then dispatches an `ApplicationBooted` event.
+  </Step>
+  <Step title="Request handling">
+    The booted `InstalledApp` returns a PSR-15 `RequestHandlerInterface`. Laminas Stratigility builds a middleware pipeline from the registered middleware stack, and the final handler dispatches to the matched route.
+  </Step>
+</Steps>
+
+## IoC container
+
+`Flarum\Foundation\Application` extends Laravel's `Illuminate\Container\Container`. Every service in Flarum — from the database connection to the mailer — is resolved from this container. The `Application` class pre-registers a set of aliases so you can resolve the same binding by class name, interface name, or short string key:
+
+```php
+// Any of these resolve the same event dispatcher:
+$container->make('events');
+$container->make(\Illuminate\Events\Dispatcher::class);
+$container->make(\Illuminate\Contracts\Events\Dispatcher::class);
+```
+
+Service providers extend `Illuminate\Support\ServiceProvider` (or Flarum's `AbstractServiceProvider`) and use `register()` to bind services and `boot()` to execute code that depends on other bindings already being present.
+
+## Middleware pipeline
+
+HTTP requests enter through `Flarum\Http\Server::listen()`, which uses Laminas `RequestHandlerRunner` to build a PSR-7 `ServerRequest` from PHP globals and feed it into the application's middleware stack.
+
+```php
+// Laminas Stratigility pipeline (simplified)
+$runner = new RequestHandlerRunner(
+    $app->getRequestHandler(), // PSR-15 handler
+    new SapiEmitter(),
+    [ServerRequestFactory::class, 'fromGlobals'],
+    fn (Throwable $e) => (new ErrorResponseGenerator)($e, ...)
+);
+$runner->run();
+```
+
+Middleware is registered through the `Middleware` extender or service providers. Each middleware receives the request and calls `$handler->handle($request)` to pass it down the pipeline, allowing cross-cutting concerns like authentication, throttling, and CORS to run before routing.
+
+## Three application contexts
+
+Every Flarum install exposes three distinct HTTP entry points, each with its own route collection and middleware stack:
+
+| Context | Path prefix | Service provider |
+|---------|-------------|-----------------|
+| **Forum** | `/` | `ForumServiceProvider` |
+| **Admin** | `/admin` | `AdminServiceProvider` |
+| **API** | `/api` | `ApiServiceProvider` |
+
+Each context registers its routes through a `RouteCollection` binding (e.g. `flarum.forum.routes`, `flarum.api.routes`) that extensions can add to via the `Routes` and `Frontend` extenders.
+
+## Frontend compilation
+
+The `Flarum\Frontend\Assets` class acts as a factory for JS and LESS compilers. When a request hits the forum or admin context, the `FrontendServiceProvider` resolves the appropriate `Assets` instance (bound as `flarum.assets.forum` / `flarum.assets.admin`) and uses it to produce compiled and cached asset files.
+
+```php
+// Assets produces typed compilers:
+$assets->makeJs();        // JsCompiler  → forum.js
+$assets->makeCss();       // LessCompiler → forum.css
+$assets->makeLocaleJs('en'); // per-locale bundle
+```
+
+Source files are collected lazily via callbacks, so extensions can add JS or LESS paths without touching core files. Assets are invalidated and recompiled whenever an extension is enabled or disabled, or when the cache is cleared.
+
+<CardGroup cols={2}>
+  <Card title="Extensions" icon="puzzle" href="/concepts/extensions">
+    How extenders let you customise Flarum without modifying core files.
+  </Card>
+  <Card title="Frontend" icon="browser" href="/concepts/frontend">
+    Mithril.js component system, JS extenders, and the asset pipeline.
+  </Card>
+  <Card title="JSON:API" icon="brackets-curly" href="/concepts/api">
+    The REST API layer: resources, endpoints, and authentication.
+  </Card>
+</CardGroup>

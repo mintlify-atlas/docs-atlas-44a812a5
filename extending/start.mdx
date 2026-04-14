@@ -1,0 +1,222 @@
+---
+title: "Build your first Flarum extension from the ground up"
+description: "Step-by-step guide to a Flarum extension: directory layout, composer.json, extend.php bootstrap, JS build setup, and enabling via CLI or the admin panel."
+---
+
+Every Flarum extension is a Composer package with a special `extend.php` bootstrap file that returns an array of extenders. Extenders are plain PHP objects that tell Flarum how to modify core behavior — registering routes, adding frontend assets, listening to events, and more. You never patch core files; all customization happens through this declarative extender array.
+
+## Prerequisites
+
+- A running Flarum installation (Composer-managed)
+- PHP 8.3+ and Composer installed locally
+- Node.js and npm if you plan to ship JavaScript assets
+
+## Extension structure
+
+A minimal Flarum extension needs only three files:
+
+```
+packages/acme-hello/
+├── composer.json
+├── extend.php
+└── js/
+    ├── package.json
+    ├── webpack.config.js
+    └── src/
+        └── forum.js
+```
+
+<Note>
+The `js/` directory is optional. If your extension only modifies backend behavior you can omit it entirely.
+</Note>
+
+## Steps
+
+<Steps>
+  <Step title="Create the extension directory">
+    Create a directory for your extension inside your Flarum installation. The conventional location is `packages/vendor-name/`:
+
+    ```bash
+    mkdir -p packages/acme/hello-world
+    cd packages/acme/hello-world
+    ```
+
+    Flarum does not enforce a specific location, but keeping extensions under `packages/` separates them from core and makes mono-repo management easier.
+  </Step>
+
+  <Step title="Create composer.json">
+    Flarum discovers extensions through Composer. The `type` field **must** be `flarum-extension`; Flarum's extension manager ignores any package without it.
+
+    ```json
+    {
+        "name": "acme/hello-world",
+        "description": "A hello-world extension for Flarum.",
+        "type": "flarum-extension",
+        "license": "MIT",
+        "require": {
+            "flarum/core": "^2.0"
+        },
+        "autoload": {
+            "psr-4": {
+                "Acme\\HelloWorld\\": "src/"
+            }
+        },
+        "extra": {
+            "flarum-extension": {
+                "title": "Hello World",
+                "icon": {
+                    "name": "fas fa-globe",
+                    "backgroundColor": "#4D698E",
+                    "color": "#fff"
+                }
+            }
+        }
+    }
+    ```
+
+    Key fields:
+    - **`name`** — Composer package name, also used as the extension ID (`acme-hello-world`).
+    - **`type`** — Must be `flarum-extension`.
+    - **`extra.flarum-extension.title`** — Human-readable name shown in the admin panel.
+    - **`extra.flarum-extension.icon`** — Font Awesome icon and colors for the admin panel card.
+
+    <Tip>
+    The extension ID Flarum derives is the package name with the vendor prefix removed and slashes replaced by hyphens. `acme/hello-world` becomes `acme-hello-world`.
+    </Tip>
+  </Step>
+
+  <Step title="Create extend.php">
+    `extend.php` is the bootstrap file. It must return an array of extender instances. Place it at the root of your extension directory.
+
+    ```php
+    <?php
+
+    use Flarum\Extend;
+
+    return [
+        (new Extend\Frontend('forum'))
+            ->js(__DIR__.'/js/dist/forum.js')
+            ->css(__DIR__.'/less/forum.less'),
+
+        (new Extend\Frontend('admin'))
+            ->js(__DIR__.'/js/dist/admin.js'),
+
+        new Extend\Locales(__DIR__.'/locale'),
+    ];
+    ```
+
+    The most common starting point is the `Frontend` extender, which registers JavaScript and CSS files with a named frontend (`forum`, `admin`, or `common`). See the [extender reference](/extending/extenders) for the full list of available extenders.
+
+    <Warning>
+    Every path passed to `js()` and `css()` must point to the compiled output file, not your source files. Flarum does not compile your assets — you must run your own build step.
+    </Warning>
+  </Step>
+
+  <Step title="Set up the JavaScript build (optional)">
+    If your extension ships JavaScript, you need a build pipeline. Flarum extensions use Webpack with `flarum-webpack-config`.
+
+    **`js/package.json`**:
+    ```json
+    {
+        "private": true,
+        "name": "@acme/hello-world",
+        "scripts": {
+            "dev": "webpack --mode development --watch",
+            "build": "webpack --mode production"
+        },
+        "devDependencies": {
+            "flarum-webpack-config": "^3.0",
+            "webpack": "^5.0",
+            "webpack-cli": "^4.0"
+        },
+        "peerDependencies": {
+            "@flarum/core": "*"
+        }
+    }
+    ```
+
+    **`js/webpack.config.js`**:
+    ```js
+    const config = require('flarum-webpack-config');
+
+    module.exports = config();
+    ```
+
+    **`js/src/forum.js`**:
+    ```js
+    import app from 'flarum/forum/app';
+
+    app.initializers.add('acme-hello-world', () => {
+        console.log('Hello from acme/hello-world!');
+    });
+    ```
+
+    Build the assets before enabling the extension:
+    ```bash
+    cd js && npm install && npm run build
+    ```
+  </Step>
+
+  <Step title="Register with Composer and enable">
+    Tell your forum's Composer about the local package by adding a path repository to the **forum's** `composer.json`:
+
+    ```json
+    "repositories": [
+        {
+            "type": "path",
+            "url": "packages/acme/hello-world"
+        }
+    ]
+    ```
+
+    Then require and enable it:
+
+    ```bash
+    composer require acme/hello-world *@dev
+    php flarum extension:enable acme-hello-world
+    ```
+
+    Alternatively, navigate to **Admin → Extensions** in the Flarum admin panel and toggle the extension on from there.
+  </Step>
+</Steps>
+
+## Minimal extend.php reference
+
+The simplest possible extension that loads a compiled JavaScript file into the `forum` frontend:
+
+```php
+<?php
+
+use Flarum\Extend;
+
+return [
+    (new Extend\Frontend('forum'))
+        ->js(__DIR__.'/js/dist/forum.js'),
+];
+```
+
+Each entry in the array is a separate extender. Chain multiple methods on one extender to keep related changes together:
+
+```php
+(new Extend\Frontend('forum'))
+    ->js(__DIR__.'/js/dist/forum.js')
+    ->css(__DIR__.'/less/forum.less')
+    ->route('/hello', 'hello', \Acme\HelloWorld\Content\HelloPage::class)
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Extender reference" icon="wrench" href="/extending/extenders">
+    Browse every available PHP extender with method signatures and usage examples.
+  </Card>
+  <Card title="Adding routes" icon="route" href="/extending/routes">
+    Register backend API routes and frontend SPA routes using the Routes and Frontend extenders.
+  </Card>
+  <Card title="Frontend customization" icon="browser" href="/extending/frontend">
+    Use the JavaScript extender system to add routes, admin settings, and component overrides.
+  </Card>
+  <Card title="API resources" icon="database" href="/extending/api-resources">
+    Expose custom data through Flarum's JSON:API-compliant resource system.
+  </Card>
+</CardGroup>

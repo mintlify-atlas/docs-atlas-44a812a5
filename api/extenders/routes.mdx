@@ -1,0 +1,222 @@
+---
+title: "Routes Extender — PHP API Reference"
+description: "Register GET, POST, PUT, PATCH, and DELETE HTTP routes on Flarum's API, forum, or admin applications using the Routes PHP extender."
+keywords: ['flarum', 'routes', 'extender', 'http', 'api', 'controller', 'php']
+---
+
+The `Routes` extender registers HTTP routes on one of Flarum's three named applications: `'api'` (the JSON:API backend), `'forum'` (the user-facing app), or `'admin'` (the control panel). Each route maps a URL path and HTTP method to a request handler — either a class that implements `\Psr\Http\Server\RequestHandlerInterface`, or a plain callable. All methods return `self`, so calls can be chained.
+
+## Constructor
+
+```php
+new Extend\Routes(string $appName)
+```
+
+<ParamField path="appName" type="string" required>
+  The name of the application to register routes on. Accepted values are `'api'`, `'forum'`, and `'admin'`.
+</ParamField>
+
+---
+
+## Methods
+
+### `get()`
+
+```php
+public function get(string $path, string $name, callable|string $handler): self
+```
+
+Register a GET route.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern. Use `{paramName}` placeholders for dynamic segments, e.g. `'/widgets/{id}'`.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name, e.g. `'myext.widgets.show'`. Used internally to generate URLs.
+</ParamField>
+
+<ParamField path="handler" type="callable|class-string<RequestHandlerInterface>" required>
+  The `::class` of a controller implementing `\Psr\Http\Server\RequestHandlerInterface`, or a closure that accepts `\Psr\Http\Message\ServerRequestInterface` and returns `\Psr\Http\Message\ResponseInterface`.
+</ParamField>
+
+```php
+(new Extend\Routes('api'))
+    ->get('/widgets', 'myext.widgets.index', ListWidgetsController::class);
+```
+
+---
+
+### `post()`
+
+```php
+public function post(string $path, string $name, callable|string $handler): self
+```
+
+Register a POST route.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name.
+</ParamField>
+
+<ParamField path="handler" type="callable|class-string<RequestHandlerInterface>" required>
+  Controller class or closure. See `get()` for details.
+</ParamField>
+
+```php
+(new Extend\Routes('api'))
+    ->post('/widgets', 'myext.widgets.create', CreateWidgetController::class);
+```
+
+---
+
+### `put()`
+
+```php
+public function put(string $path, string $name, callable|string $handler): self
+```
+
+Register a PUT route.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name.
+</ParamField>
+
+<ParamField path="handler" type="callable|class-string<RequestHandlerInterface>" required>
+  Controller class or closure.
+</ParamField>
+
+```php
+(new Extend\Routes('api'))
+    ->put('/widgets/{id}', 'myext.widgets.update', UpdateWidgetController::class);
+```
+
+---
+
+### `patch()`
+
+```php
+public function patch(string $path, string $name, callable|string $handler): self
+```
+
+Register a PATCH route.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name.
+</ParamField>
+
+<ParamField path="handler" type="callable|class-string<RequestHandlerInterface>" required>
+  Controller class or closure.
+</ParamField>
+
+```php
+(new Extend\Routes('api'))
+    ->patch('/widgets/{id}', 'myext.widgets.patch', PatchWidgetController::class);
+```
+
+---
+
+### `delete()`
+
+```php
+public function delete(string $path, string $name, callable|string $handler): self
+```
+
+Register a DELETE route.
+
+<ParamField path="path" type="string" required>
+  The URL path pattern.
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  A unique route name.
+</ParamField>
+
+<ParamField path="handler" type="callable|class-string<RequestHandlerInterface>" required>
+  Controller class or closure.
+</ParamField>
+
+```php
+(new Extend\Routes('api'))
+    ->delete('/widgets/{id}', 'myext.widgets.delete', DeleteWidgetController::class);
+```
+
+---
+
+### `remove()`
+
+```php
+public function remove(string $name): self
+```
+
+Remove an existing route by name. You must call this before registering a new route with the same name; Flarum will throw if a duplicate name is registered without first removing the old one.
+
+<ParamField path="name" type="string" required>
+  The unique name of the route to remove.
+</ParamField>
+
+```php
+(new Extend\Routes('forum'))
+    ->remove('discussions.index')
+    ->get('/', 'discussions.index', MyReplacementHandler::class);
+```
+
+---
+
+## Handler interface
+
+A handler class must implement `\Psr\Http\Server\RequestHandlerInterface`:
+
+```php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Laminas\Diactoros\Response\JsonResponse;
+
+class ListWidgetsController implements RequestHandlerInterface
+{
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $widgets = Widget::all();
+
+        return new JsonResponse(['data' => $widgets->toArray()]);
+    }
+}
+```
+
+<Tip>
+  For JSON:API compliant responses, extend one of the built-in Flarum API controllers in `\Flarum\Api\Controller` rather than returning a raw `JsonResponse`.
+</Tip>
+
+---
+
+## Complete example — CRUD routes for a custom resource
+
+```php
+use Flarum\Extend;
+
+return [
+    (new Extend\Routes('api'))
+        ->get('/widgets',        'myext.widgets.index',  ListWidgetsController::class)
+        ->post('/widgets',       'myext.widgets.create', CreateWidgetController::class)
+        ->get('/widgets/{id}',   'myext.widgets.show',   ShowWidgetController::class)
+        ->patch('/widgets/{id}', 'myext.widgets.update', UpdateWidgetController::class)
+        ->delete('/widgets/{id}','myext.widgets.delete', DeleteWidgetController::class),
+];
+```
+
+<Warning>
+  Route names must be globally unique across all extensions and core. Prefix your route names with your extension ID (e.g. `acme-widgets.widgets.index`) to avoid collisions.
+</Warning>

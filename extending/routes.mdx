@@ -1,0 +1,255 @@
+---
+title: "Registering custom routes in forum, admin, and API"
+description: "Register backend HTTP routes and frontend SPA routes in Flarum extensions using the Routes extender and the Frontend extender's route() method."
+---
+
+Flarum exposes two distinct routing layers: a backend HTTP layer built on PSR-15 middleware and a frontend single-page application (SPA) layer built on Mithril.js. Backend routes map URLs to PHP controllers that return PSR-7 responses. Frontend routes map URL patterns to Mithril page components rendered inside the SPA shell. You use different extenders for each layer, but the two work together — a frontend route typically loads data from an API route.
+
+## Backend routes
+
+Use the `Routes` extender to register HTTP routes under the `api`, `forum`, or `admin` applications. Pass the application name to the constructor, then chain HTTP-verb methods:
+
+```php
+(new Extend\Routes('api'))
+    ->get('/acme/widgets', 'acme.widgets.index', ListWidgetsController::class)
+    ->post('/acme/widgets', 'acme.widgets.create', CreateWidgetController::class)
+    ->patch('/acme/widgets/{id}', 'acme.widgets.update', UpdateWidgetController::class)
+    ->delete('/acme/widgets/{id}', 'acme.widgets.delete', DeleteWidgetController::class)
+```
+
+### Method signatures
+
+```php
+->get(string $path, string $name, callable|string $handler): self
+->post(string $path, string $name, callable|string $handler): self
+->put(string $path, string $name, callable|string $handler): self
+->patch(string $path, string $name, callable|string $handler): self
+->delete(string $path, string $name, callable|string $handler): self
+->remove(string $name): self
+```
+
+- **`$path`** — URL path relative to the application root. Supports route parameters like `{id}` and `{slug}`.
+- **`$name`** — Unique route name. Namespace it with your extension ID to avoid conflicts: `acme-ext.widgets.index`.
+- **`$handler`** — A class implementing `Psr\Http\Server\RequestHandlerInterface`, or a closure.
+
+### Writing a controller
+
+Every backend route handler must implement `Psr\Http\Server\RequestHandlerInterface`:
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Api\Controller;
+
+use Flarum\Http\RequestUtil;
+use Laminas\Diactoros\Response\JsonResponse;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+class ListWidgetsController implements RequestHandlerInterface
+{
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        // Retrieve the authenticated user from the request
+        $actor = RequestUtil::getActor($request);
+
+        // Authorize — throws an exception if the actor cannot 'viewWidgets'
+        $actor->assertCan('viewWidgets');
+
+        // Read query parameters
+        $params = $request->getQueryParams();
+        $limit = (int) ($params['limit'] ?? 20);
+
+        $widgets = Widget::query()
+            ->orderBy('created_at', 'desc')
+            ->limit($limit)
+            ->get();
+
+        return new JsonResponse([
+            'data' => $widgets->toArray(),
+        ]);
+    }
+}
+```
+
+<Tip>
+For JSON:API-compliant endpoints, extend `AbstractDatabaseResource` instead of implementing a raw controller. See [Adding API resources](/extending/api-resources).
+</Tip>
+
+### Removing and overriding existing routes
+
+Before you can register a replacement route at an existing path, you must first remove the original by name:
+
+```php
+(new Extend\Routes('forum'))
+    ->remove('discussions')
+    ->get('/', 'discussions', MyDiscussionsController::class)
+```
+
+<Warning>
+Removing Flarum core routes can break other extensions that depend on them. Only remove routes when you intend to provide a complete replacement.
+</Warning>
+
+---
+
+## URL generation
+
+Flarum's `UrlGenerator` resolves named routes to full URLs. Resolve it from the container or type-hint it in your constructor:
+
+```php
+use Flarum\Http\UrlGenerator;
+
+class SomeController implements RequestHandlerInterface
+{
+    public function __construct(private UrlGenerator $url) {}
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $widgetUrl = $this->url->to('api')->route('acme.widgets.index');
+        // Returns e.g. https://example.com/api/acme/widgets
+
+        $tagUrl = $this->url->to('forum')->route('tag', ['slug' => 'general']);
+        // Returns e.g. https://example.com/t/general
+    }
+}
+```
+
+Pass `to('api')`, `to('forum')`, or `to('admin')` to select the application, then call `route($name, $params)`.
+
+---
+
+## Frontend routes
+
+Use the `Frontend` extender's `route()` method to add pages to the forum or admin SPA:
+
+```php
+(new Extend\Frontend('forum'))
+    ->route('/tags', 'tags', Content\Tags::class)
+    ->route('/t/{slug}', 'tag', Content\Tag::class)
+```
+
+### Method signature
+
+```php
+->route(string $path, string $name, callable|string|null $content = null): self
+```
+
+- **`$path`** — Mithril route path. Supports `:param` and `:param...` (wildcard) syntax.
+- **`$name`** — Unique route name for the SPA router.
+- **`$content`** — Optional PHP callback or invokable class that can modify the `Document` before the HTML shell renders. Useful for server-side meta tags or preloaded JSON payloads.
+
+### Content callback
+
+The content callback receives a `\Flarum\Frontend\Document` and the server request. Mutate the document to add titles, description meta tags, or payload data:
+
+```php
+<?php
+
+namespace Acme\HelloWorld\Content;
+
+use Flarum\Frontend\Document;
+use Psr\Http\Message\ServerRequestInterface;
+
+class HelloPage
+{
+    public function __invoke(Document $document, ServerRequestInterface $request): void
+    {
+        $document->title = 'Hello, World!';
+        $document->payload['helloData'] = ['message' => 'Welcome!'];
+    }
+}
+```
+
+Register it in `extend.php`:
+
+```php
+(new Extend\Frontend('forum'))
+    ->route('/hello', 'hello', \Acme\HelloWorld\Content\HelloPage::class)
+```
+
+---
+
+## Tabs: full working example
+
+<Tabs>
+  <Tab title="extend.php">
+    ```php
+    <?php
+
+    use Flarum\Extend;
+    use Acme\HelloWorld\Api\Controller\ListWidgetsController;
+    use Acme\HelloWorld\Api\Controller\CreateWidgetController;
+    use Acme\HelloWorld\Content\WidgetsPage;
+
+    return [
+        // Backend API routes
+        (new Extend\Routes('api'))
+            ->get('/acme/widgets', 'acme.widgets.index', ListWidgetsController::class)
+            ->post('/acme/widgets', 'acme.widgets.create', CreateWidgetController::class),
+
+        // Frontend SPA route with server-side content callback
+        (new Extend\Frontend('forum'))
+            ->js(__DIR__.'/js/dist/forum.js')
+            ->route('/widgets', 'acme.widgets', WidgetsPage::class),
+    ];
+    ```
+  </Tab>
+  <Tab title="ListWidgetsController.php">
+    ```php
+    <?php
+
+    namespace Acme\HelloWorld\Api\Controller;
+
+    use Acme\HelloWorld\Widget;
+    use Flarum\Http\RequestUtil;
+    use Laminas\Diactoros\Response\JsonResponse;
+    use Psr\Http\Message\ResponseInterface;
+    use Psr\Http\Message\ServerRequestInterface;
+    use Psr\Http\Server\RequestHandlerInterface;
+
+    class ListWidgetsController implements RequestHandlerInterface
+    {
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            $actor = RequestUtil::getActor($request);
+            $actor->assertRegistered();
+
+            return new JsonResponse([
+                'data' => Widget::all()->toArray(),
+            ]);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="WidgetsPage.php">
+    ```php
+    <?php
+
+    namespace Acme\HelloWorld\Content;
+
+    use Flarum\Frontend\Document;
+    use Psr\Http\Message\ServerRequestInterface;
+
+    class WidgetsPage
+    {
+        public function __invoke(Document $document, ServerRequestInterface $request): void
+        {
+            $document->title = 'Widgets';
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Route naming conventions
+
+- Prefix every route name with your extension's package identifier: `acme-hello-world.` or `acme.hello.`
+- Use dot-separated segments for resource and action: `acme.widgets.index`, `acme.widgets.create`, `acme.widgets.show`
+- Frontend route names are used by the JavaScript `app.route('name')` helper to generate SPA links
+
+<Note>
+Route names must be unique across the entire Flarum installation, including all enabled extensions. Clashing names cause the later-registered route to silently override the earlier one.
+</Note>

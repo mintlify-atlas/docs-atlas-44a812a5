@@ -1,0 +1,465 @@
+---
+title: "JavaScript Extenders for Flarum Extensions"
+description: "Reference for Flarum's JavaScript extender classes — the declarative API for registering routes, settings, permissions, models, and more from extensions."
+---
+
+Flarum extensions declare their frontend customisations through an array of **extender** instances exported as `extend` from their entry point. Rather than calling `app.*` directly in an initializer, extenders give the framework a structured description of what an extension needs to add or modify. This makes dependencies explicit, keeps boot-order side-effects predictable, and allows the admin panel to introspect the extension's capabilities.
+
+## How extenders work
+
+Each extension's entry file exports an `extend` array. The framework calls `.extend(app, extensionModule)` on every item after all extensions are loaded:
+
+```typescript
+// extensions/my-ext/js/src/forum/index.ts
+import { extend } from '@flarum/core/forum';
+import Extend from '@flarum/core/forum';
+
+export const extend = [
+  new Extend.Routes()
+    .add('myPage', '/my-page', () => import('./components/MyPage')),
+];
+```
+
+<Tip>
+  Import the extender namespace as `Extend` to avoid collision with the `extend()` function used for patching components.
+</Tip>
+
+All extender classes are exported from `@flarum/core/forum` (and `@flarum/core/admin`) via `framework/core/js/src/common/extenders/index.ts`.
+
+---
+
+## Routes
+
+`framework/core/js/src/common/extenders/Routes.ts`
+
+Registers Mithril routes in `app.routes`.
+
+### `add(name, path, component, resolverClass?)`
+
+```typescript
+add(
+  name: string,
+  path: `/${string}`,
+  component: NewComponent<any> | AsyncNewComponent<any>,
+  resolverClass?: typeof DefaultResolver
+): Routes
+```
+
+<ParamField body="name" type="string" required>
+  Unique route name. Used with `app.route(name)` to build URLs.
+</ParamField>
+
+<ParamField body="path" type="`/${string}`" required>
+  Route path. Must start with `/`. Supports Mithril path parameters (e.g. `/:id`).
+</ParamField>
+
+<ParamField body="component" type="NewComponent | AsyncNewComponent" required>
+  The page component class, or an async factory `() => import('./MyPage')` for code-splitting. Must extend `Page`.
+</ParamField>
+
+<ParamField body="resolverClass" type="typeof DefaultResolver">
+  Optional custom resolver class (not an instance). Used for conditional routing logic.
+</ParamField>
+
+### `helper(name, callback)`
+
+```typescript
+helper(name: string, callback: (...args: any[]) => string): Routes
+```
+
+Attaches a named helper function to `app.route`, enabling `app.route.myHelper(params)` shorthand URL building.
+
+**Example:**
+
+```typescript
+import Extend from '@flarum/core/forum';
+import MyPage from './components/MyPage';
+
+export const extend = [
+  new Extend.Routes()
+    .add('acme-blog', '/blog', MyPage)
+    .add('acme-blog.post', '/blog/:slug', () => import('./components/BlogPost'))
+    .helper('blogPost', (slug: string) => app.route('acme-blog.post', { slug })),
+];
+```
+
+---
+
+## Admin
+
+`framework/core/js/src/common/extenders/Admin.ts`
+
+Registers settings, permissions, and custom pages on the extension's admin panel page. Only active in the admin frontend.
+
+### Constructor
+
+```typescript
+new Admin(context?: string | null)
+```
+
+The optional `context` string scopes the registry entries. Defaults to the extension name when `null`.
+
+---
+
+### `setting(setting, priority?)`
+
+```typescript
+setting(setting: () => SettingConfigInput | null, priority?: number): Admin
+```
+
+Registers a settings field. The factory function is called during mount.
+
+```typescript
+new Extend.Admin()
+  .setting(() => ({
+    setting: 'my-ext.api_key',
+    label: app.translator.trans('my-ext.admin.api_key_label'),
+    type: 'text',
+  }))
+```
+
+---
+
+### `customSetting(setting, priority?)`
+
+```typescript
+customSetting(setting: () => Mithril.Children, priority?: number): Admin
+```
+
+Registers a fully custom JSX/vnode block instead of a standard input config.
+
+```typescript
+new Extend.Admin()
+  .customSetting(() => (
+    <div className="Form-group">
+      <label>Custom UI</label>
+      <ColorPreviewInput name="my-ext.brand_color" />
+    </div>
+  ))
+```
+
+---
+
+### `permission(permission, type, priority?)`
+
+```typescript
+permission(
+  permission: () => PermissionConfig | null,
+  type: PermissionType,
+  priority?: number
+): Admin
+```
+
+Registers a permission row in the extension's permissions panel.
+
+```typescript
+new Extend.Admin()
+  .permission(
+    () => ({
+      permission: 'my-ext.create',
+      label: app.translator.trans('my-ext.admin.permission_create'),
+      icon: 'fas fa-plus',
+      allowGuest: false,
+    }),
+    'start'
+  )
+```
+
+---
+
+### `replaceSetting(setting, replacement)`
+
+```typescript
+replaceSetting(
+  setting: string,
+  replacement: (original: SettingConfigInput) => SettingConfigInput
+): Admin
+```
+
+Replaces the configuration of an existing setting (identified by its `setting` key) without removing it.
+
+---
+
+### `removeSetting(setting)` / `removePermission(permission, type)`
+
+```typescript
+removeSetting(setting: string): Admin
+removePermission(permission: string, type: PermissionType): Admin
+```
+
+Removes a setting or permission registered by this extension (or another extension, with care).
+
+---
+
+### `page(page)`
+
+```typescript
+page(page: CustomExtensionPage): Admin
+```
+
+Registers a completely custom admin page component for the extension. The component replaces the auto-generated settings page.
+
+---
+
+### `generalIndexItems(type, items)`
+
+```typescript
+generalIndexItems(
+  type: 'settings' | 'permissions',
+  items: () => GeneralIndexItem[]
+): Admin
+```
+
+Adds entries to the admin global search index for custom settings or permissions that don't go through the registry automatically.
+
+---
+
+## Model
+
+`framework/core/js/src/common/extenders/Model.ts`
+
+Adds computed attributes and relationships to model classes.
+
+### Constructor
+
+```typescript
+new Model(model: { new(): ActualModel })
+```
+
+Pass the model class whose prototype you want to extend.
+
+---
+
+### `attribute(name, transform?)`
+
+```typescript
+public attribute<T, O = unknown>(
+  name: string,
+  transform?: ((attr: O) => T) | null
+): Model
+```
+
+Defines a getter method on the model prototype that reads a JSON:API attribute. An optional `transform` function converts the raw stored value.
+
+```typescript
+import Extend from '@flarum/core/forum';
+import Discussion from 'flarum/common/models/Discussion';
+
+export const extend = [
+  new Extend.Model(Discussion)
+    .attribute<string>('subtitle')
+    .attribute<Date, string>('publishedAt', (v) => new Date(v)),
+];
+
+// Usage:
+const sub = discussion.subtitle();        // string
+const date = discussion.publishedAt();    // Date
+```
+
+---
+
+### `hasOne(name)` / `hasMany(name)`
+
+```typescript
+public hasOne<M extends ActualModel>(name: string): Model
+public hasMany<M extends ActualModel>(name: string): Model
+```
+
+Defines a `hasOne` or `hasMany` relationship accessor on the model prototype.
+
+```typescript
+new Extend.Model(User)
+  .hasOne<Subscription>('subscription')
+  .hasMany<Badge>('badges')
+```
+
+---
+
+## Notification
+
+`framework/core/js/src/common/extenders/Notification.ts` — Forum frontend only.
+
+### `add(name, component)`
+
+```typescript
+add(name: string, component: NewComponent<any>): Notification
+```
+
+Registers a component to render a custom notification type. The `name` must match the `type` returned by your backend `NotificationType`.
+
+```typescript
+import Extend from '@flarum/core/forum';
+import MentionedNotification from './components/MentionedNotification';
+
+export const extend = [
+  new Extend.Notification()
+    .add('myExt-mentioned', MentionedNotification),
+];
+```
+
+---
+
+## PostTypes
+
+`framework/core/js/src/common/extenders/PostTypes.ts` — Forum frontend only.
+
+### `add(name, component)`
+
+```typescript
+add(name: string, component: any): PostTypes
+```
+
+Registers a component to render a custom event post type (e.g., system posts shown inline in discussions).
+
+```typescript
+new Extend.PostTypes()
+  .add('myExt-locked', LockedPost)
+```
+
+---
+
+## Store
+
+`framework/core/js/src/common/extenders/Store.ts`
+
+Registers a custom JSON:API model class with `app.store`, allowing Flarum to deserialise API resources of that type.
+
+### `add(type, model)`
+
+```typescript
+public add(type: string, model: { new(): Model }): Store
+```
+
+<ParamField body="type" type="string" required>
+  The JSON:API resource type string (e.g. `"subscriptions"`). Must be unique — an error is thrown if already registered.
+</ParamField>
+
+<ParamField body="model" type="{ new(): Model }" required>
+  The model class. Must extend `flarum/common/Model`.
+</ParamField>
+
+```typescript
+import Extend from '@flarum/core/forum';
+import Subscription from './models/Subscription';
+
+export const extend = [
+  new Extend.Store()
+    .add('subscriptions', Subscription),
+];
+```
+
+---
+
+## Search
+
+`framework/core/js/src/common/extenders/Search.ts`
+
+Adds search gambits to the global search manager (`app.search`).
+
+### `gambit(modelType, gambit)`
+
+```typescript
+public gambit(modelType: string, gambit: new () => IGambit): this
+```
+
+Registers a gambit class for a given model type. Gambits parse natural-language search tokens (e.g. `is:unread`) and translate them into API filter parameters.
+
+```typescript
+new Extend.Search()
+  .gambit('discussions', IsUnreadGambit)
+```
+
+---
+
+## ThemeMode
+
+`framework/core/js/src/common/extenders/ThemeMode.ts`
+
+Adds custom colour scheme options to the theme mode picker.
+
+### `add(mode, label)`
+
+```typescript
+public add(mode: string, label: string): this
+```
+
+Registers a new `ColorSchemeData` entry. The `mode` string is set as the `data-theme` attribute on `<html>`.
+
+```typescript
+new Extend.ThemeMode()
+  .add('high-contrast-dark', 'High Contrast Dark')
+```
+
+---
+
+## Complete forum extension example
+
+The following shows a realistic extension combining `Routes`, `Store`, `Model`, and `Notification` extenders alongside a custom component.
+
+```typescript
+// extensions/acme-polls/js/src/forum/index.ts
+import Extend from '@flarum/core/forum';
+import Discussion from 'flarum/common/models/Discussion';
+import Poll from './models/Poll';
+import PollNotification from './components/PollNotification';
+
+export const extend = [
+  // Register the Poll JSON:API resource type
+  new Extend.Store()
+    .add('polls', Poll),
+
+  // Expose the poll relationship on Discussion
+  new Extend.Model(Discussion)
+    .hasOne<Poll>('poll'),
+
+  // Add a page for voting
+  new Extend.Routes()
+    .add('acme-polls.vote', '/polls/:id', () => import('./components/VotePage')),
+
+  // Render "poll closed" notifications
+  new Extend.Notification()
+    .add('pollClosed', PollNotification),
+];
+```
+
+---
+
+## Admin settings panel example
+
+```typescript
+// extensions/acme-polls/js/src/admin/index.ts
+import Extend from '@flarum/core/admin';
+
+export const extend = [
+  new Extend.Admin()
+    .setting(() => ({
+      setting: 'acme-polls.max_options',
+      label: 'Maximum poll options',
+      type: 'number',
+      min: 2,
+      max: 20,
+    }))
+    .setting(() => ({
+      setting: 'acme-polls.allow_public',
+      label: 'Allow public polls',
+      type: 'boolean',
+    }))
+    .permission(
+      () => ({
+        permission: 'acme-polls.create',
+        label: 'Create polls',
+        icon: 'fas fa-poll',
+      }),
+      'start'
+    ),
+];
+```
+
+<CardGroup cols={2}>
+  <Card title="Application API" href="/api/js/application">
+    Deep dive into the Application class properties and methods.
+  </Card>
+  <Card title="Component API" href="/api/js/components">
+    Build and patch UI with the Component base class and extend/override.
+  </Card>
+</CardGroup>

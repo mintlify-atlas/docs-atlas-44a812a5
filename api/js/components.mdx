@@ -1,0 +1,379 @@
+---
+title: "Flarum Component API — Mithril.js Base Classes"
+description: "Reference for Flarum's Component base class, built-in UI components, and the extend/override pattern for modifying existing components."
+---
+
+Flarum's UI is built on [Mithril.js](https://mithril.js.org/) class components. The core ships a thin `Component` wrapper that adds lifecycle conveniences, a typed `attrs` property, and a static `component()` factory helper. All Flarum components — including modals, buttons, alerts, dropdowns, and form controls — extend this base class, giving you a consistent pattern for building and patching UI throughout the framework.
+
+## The `Component` base class
+
+Defined in `framework/core/js/src/common/Component.ts`.
+
+```typescript
+import Component, { ComponentAttrs } from 'flarum/common/Component';
+import type Mithril from 'mithril';
+
+interface MyAttrs extends ComponentAttrs {
+  title: string;
+  count?: number;
+}
+
+export default class MyWidget extends Component<MyAttrs> {
+  view(): Mithril.Children {
+    return (
+      <div className="MyWidget">
+        <h2>{this.attrs.title}</h2>
+        {this.attrs.count !== undefined && <span>{this.attrs.count}</span>}
+      </div>
+    );
+  }
+}
+```
+
+### Abstract method: `view()`
+
+```typescript
+abstract view(vnode: Mithril.Vnode<Attrs, this>): Mithril.Children
+```
+
+**Must be implemented** in every concrete subclass. Called on every Mithril redraw. Returns any valid Mithril children: JSX, `m()` vnodes, strings, arrays, or `null`.
+
+<Note>
+  Flarum ships with a Babel/TypeScript JSX transform preconfigured. Write JSX directly in `.tsx` files; the transform maps `<Foo />` to `m(Foo, ...)` automatically.
+</Note>
+
+---
+
+### Properties
+
+<ParamField path="attrs" type="Attrs">
+  The attributes (props) passed into this component. Set during `oninit` and refreshed on `onbeforeupdate`. Accessing `this.attrs` in `view()` always reflects the current render's values.
+
+  <Note>
+    Do not pass a `children` key through `attrs` — Flarum will throw at runtime. Pass children as Mithril vnode children instead.
+  </Note>
+</ParamField>
+
+<ParamField path="element" type="Element">
+  The root DOM element of the component. Available after `oncreate`, undefined before mount.
+</ParamField>
+
+<ParamField path="state" type="State">
+  Persistent component state that survives redraws but does **not** trigger a redraw when mutated. Typed via the second generic parameter: `Component<Attrs, MyState>`. Defaults to `undefined`.
+</ParamField>
+
+---
+
+### Lifecycle hooks
+
+All hooks mirror the [Mithril lifecycle](https://mithril.js.org/lifecycle-methods.html) directly. Call `super.*()` when overriding to preserve base-class bookkeeping.
+
+| Hook | Signature | Notes |
+|------|-----------|-------|
+| `oninit` | `(vnode: Mithril.Vnode<Attrs, this>): void` | Stores attrs; safe to read `this.attrs` here. |
+| `oncreate` | `(vnode: Mithril.VnodeDOM<Attrs, this>): void` | Sets `this.element`; DOM is live. |
+| `onbeforeupdate` | `(vnode: Mithril.VnodeDOM<Attrs, this>): void` | Refreshes attrs before each redraw. |
+| `onupdate` | `(vnode: Mithril.VnodeDOM<Attrs, this>): void` | Called after every redraw where the component stays mounted. |
+| `onbeforeremove` | `(vnode: Mithril.VnodeDOM<Attrs, this>): Promise<void> \| void` | Return a `Promise` to defer DOM removal (used for animations). |
+| `onremove` | `(vnode: Mithril.VnodeDOM<Attrs, this>): void` | Cleanup; DOM is still present but about to be detached. |
+
+```typescript
+export default class TimedBanner extends Component<ComponentAttrs> {
+  private timerId: number | null = null;
+
+  oncreate(vnode: Mithril.VnodeDOM<ComponentAttrs, this>) {
+    super.oncreate(vnode);
+    this.timerId = window.setTimeout(() => m.redraw(), 5000);
+  }
+
+  onremove(vnode: Mithril.VnodeDOM<ComponentAttrs, this>) {
+    if (this.timerId !== null) clearTimeout(this.timerId);
+  }
+
+  view() {
+    return <div className="TimedBanner">Hello</div>;
+  }
+}
+```
+
+---
+
+### Static methods
+
+#### `Component.component()`
+
+```typescript
+static component<SAttrs extends ComponentAttrs>(
+  attrs: SAttrs = {} as SAttrs,
+  children: Mithril.Children = null
+): Mithril.Vnode
+```
+
+A convenience factory equivalent to `m(MyComponent, attrs, children)`. Useful when you prefer not to write JSX.
+
+```typescript
+// These are equivalent:
+<Button className="Button--primary">Save</Button>
+Button.component({ className: 'Button--primary' }, 'Save')
+```
+
+#### `Component.initAttrs()`
+
+```typescript
+static initAttrs(attrs: unknown): void
+```
+
+Called before attrs are stored. Override in subclasses to set defaults or validate incoming attrs.
+
+```typescript
+static initAttrs(attrs: MyAttrs) {
+  attrs.count ??= 0;
+}
+```
+
+---
+
+### `$(selector?)` helper
+
+```typescript
+$(selector?: string): JQuery
+```
+
+Returns a jQuery object scoped to `this.element`. Passing a selector returns `this.element.find(selector)`.
+
+---
+
+## Built-in components
+
+All components below live in `framework/core/js/src/common/components/` and are exported from `@flarum/core/forum` or `@flarum/core/admin`.
+
+### Button
+
+`Button.tsx` — Renders a `<button>` element with optional icon, loading spinner, and helper text.
+
+**Key attrs (`IButtonAttrs`):**
+
+| Attr | Type | Default | Description |
+|------|------|---------|-------------|
+| `icon` | `string \| boolean \| Mithril.Children` | — | FontAwesome class string or a rendered icon element. Adds `has-icon` CSS class. |
+| `disabled` | `boolean` | `false` | Disables click events and adds `disabled` attribute. |
+| `loading` | `boolean` | `false` | Shows a loading spinner and implicitly disables the button. |
+| `aria-label` | `string \| Mithril.ChildArray` | — | Accessible label. Required for icon-only buttons. |
+| `type` | `string` | `"button"` | HTML button type. |
+| `helperText` | `Mithril.Children` | `null` | Secondary text shown below the button label. |
+
+```tsx
+import Button from 'flarum/common/components/Button';
+
+<Button
+  className="Button Button--primary"
+  icon="fas fa-save"
+  loading={this.saving}
+  onclick={() => this.save()}
+>
+  {app.translator.trans('my-ext.save_button')}
+</Button>
+```
+
+---
+
+### Alert
+
+`Alert.tsx` — A dismissible alert/notice box.
+
+**Key attrs (`AlertAttrs`):**
+
+| Attr | Type | Description |
+|------|------|-------------|
+| `type` | `string` | CSS modifier: `success`, `warning`, `error`, `info`. |
+| `title` | `Mithril.Children` | Optional bold title. |
+| `icon` | `string` | FontAwesome icon class shown beside the title. |
+| `controls` | `Mithril.Children` | Action buttons shown on the right. |
+| `dismissible` | `boolean` | Whether a dismiss (×) button is shown. Default `true`. |
+| `ondismiss` | `Function` | Callback fired when dismissed. |
+
+```tsx
+import Alert from 'flarum/common/components/Alert';
+
+<Alert type="success" dismissible>
+  {app.translator.trans('my-ext.saved_successfully')}
+</Alert>
+```
+
+---
+
+### Modal
+
+`Modal.tsx` — Abstract base for all modal dialogs.
+
+Subclass `Modal` and implement three abstract methods:
+
+```typescript
+import Modal from 'flarum/common/components/Modal';
+import type { IInternalModalAttrs } from 'flarum/common/components/Modal';
+
+interface MyModalAttrs extends IInternalModalAttrs {
+  username: string;
+}
+
+export default class GreetModal extends Modal<MyModalAttrs> {
+  className() { return 'GreetModal'; }
+  title() { return 'Hello!'; }
+  content() {
+    return <p>Welcome, {this.attrs.username}!</p>;
+  }
+}
+
+// Open it:
+app.modal.show(GreetModal, { username: 'Alice' });
+```
+
+**Static dismissal options:**
+
+| Static property | Default | Description |
+|----------------|---------|-------------|
+| `isDismissibleViaCloseButton` | `true` | Show the × close button. |
+| `isDismissibleViaEscKey` | `true` | Close on Esc key. |
+| `isDismissibleViaBackdropClick` | `true` | Close when clicking the backdrop. |
+
+---
+
+### Badge
+
+`Badge.tsx` — A small colour-coded label used for user groups, post states, etc.
+
+---
+
+### Avatar
+
+`Avatar.tsx` — Renders a user's profile picture, falling back to their initials.
+
+```tsx
+import Avatar from 'flarum/common/components/Avatar';
+
+<Avatar user={app.session.user} />
+```
+
+---
+
+### Dropdown / SelectDropdown / SplitDropdown
+
+`Dropdown.tsx`, `SelectDropdown.tsx`, `SplitDropdown.tsx` — Various dropdown menus. Pass `<Button>` children; the first child becomes the trigger.
+
+---
+
+### Select
+
+`Select.tsx` — A styled `<select>` element.
+
+```tsx
+import Select from 'flarum/common/components/Select';
+
+<Select
+  value={this.selectedSort}
+  options={{ latest: 'Latest', top: 'Top' }}
+  onchange={(val: string) => { this.selectedSort = val; m.redraw(); }}
+/>
+```
+
+---
+
+### Switch / Checkbox
+
+`Switch.tsx`, `Checkbox.tsx` — Toggle/checkbox inputs with label and loading state.
+
+---
+
+### LoadingIndicator
+
+`LoadingIndicator.tsx` — A CSS spinner. Accepts `size` (`"small" | "medium" | "large"`) and `display` (`"block" | "inline"`).
+
+---
+
+### Tooltip
+
+`Tooltip.tsx` — Wraps children and shows a tooltip on hover. Requires a `text` attr.
+
+---
+
+### Icon
+
+`Icon.tsx` — Renders a FontAwesome icon via `<i className={name} />`.
+
+---
+
+### Page
+
+`Page.tsx` — Base class for top-level page components (mounted by the router). Extends `Component` and calls `app.current.set(this.constructor, attrs)` on init.
+
+---
+
+### Navigation / Link / LinkButton
+
+`Navigation.tsx`, `Link.js`, `LinkButton.js` — Navigation and anchor helpers that integrate with Mithril's router.
+
+---
+
+## Modifying components with `extend` and `override`
+
+Exported from `@flarum/core/forum` and `@flarum/core/admin` via `framework/core/js/src/common/extend.ts`.
+
+### `extend(object, methods, callback)`
+
+Runs the **original** method first, then passes its return value to your callback. Use for mutations on objects/arrays — it is **not** effective on scalar returns.
+
+```typescript
+import { extend } from '@flarum/core/forum';
+import DiscussionListItem from 'flarum/forum/components/DiscussionListItem';
+
+// Add a badge to every discussion list item
+extend(DiscussionListItem.prototype, 'view', function (vnode) {
+  // vnode is the return value of the original view()
+  // Mutate it in place — e.g. vnode.children.push(...)
+});
+```
+
+### `override(object, methods, newMethod)`
+
+Completely **replaces** the original method. The first argument of your callback is the bound original function, letting you call it like `super`.
+
+```typescript
+import { override } from '@flarum/core/forum';
+import HeaderPrimary from 'flarum/forum/components/HeaderPrimary';
+
+override(HeaderPrimary.prototype, 'items', function (original) {
+  const items = original();
+  items.remove('search');
+  return items;
+});
+```
+
+<Tip>
+  Target `Prototype.prototype` rather than the class itself, unless you need to patch a static method.
+</Tip>
+
+<Note>
+  Both `extend` and `override` accept a string module path as the first argument for lazily-loaded modules. In that case the patch is applied once the module is resolved by Flarum's registry.
+</Note>
+
+---
+
+## Trigger a Mithril redraw
+
+Components do not auto-detect state changes. Call `m.redraw()` after mutating component state from outside the Mithril render cycle (e.g. in a `setTimeout` or a resolved `Promise`).
+
+```typescript
+somePromise.then(() => {
+  this.loaded = true;
+  m.redraw();
+});
+```
+
+<CardGroup cols={2}>
+  <Card title="Application API" href="/api/js/application">
+    Access app.store, app.session, app.modal, and other core services.
+  </Card>
+  <Card title="JavaScript Extenders" href="/api/js/extenders">
+    Register routes, settings, notifications, and model attributes.
+  </Card>
+</CardGroup>

@@ -1,0 +1,167 @@
+---
+title: "Event Extender — PHP API Reference"
+description: "Register event listeners and subscriber classes for Flarum domain events using the Event PHP extender, powered by Laravel's Illuminate event dispatcher."
+keywords: ['flarum', 'events', 'extender', 'listeners', 'subscribers', 'laravel', 'php']
+---
+
+The `Event` extender wires your extension into Flarum's event system, which is built on Laravel's `Illuminate\Contracts\Events\Dispatcher`. Use it to react to domain events dispatched by Flarum core or other extensions — for example when a discussion is started, a post is hidden, or a user registers. Listeners and subscribers are registered after the application has fully booted, so the container is always available for dependency injection.
+
+## Methods
+
+### `listen()`
+
+```php
+public function listen(string $event, callable|string $listener): self
+```
+
+Attach a listener to a single domain event. The listener is invoked every time the specified event class is dispatched.
+
+<ParamField path="event" type="string" required>
+  The fully-qualified class name of the event, typically via the `::class` attribute (e.g. `\Flarum\Discussion\Event\Started::class`).
+</ParamField>
+
+<ParamField path="listener" type="callable|string" required>
+  One of the following:
+
+  - A **closure** that accepts an instance of the event as its first argument.
+  - The `::class` of a class with a public `handle(EventClass $event)` method.
+  - An **array** of `[$objectOrClass, 'methodName']` to call a specific method on a class.
+</ParamField>
+
+```php
+use Flarum\Discussion\Event\Started;
+use Flarum\Extend;
+
+return [
+    (new Extend\Event())
+        ->listen(Started::class, function (Started $event): void {
+            // $event->discussion is the newly started Discussion model.
+            \Log::info('Discussion started: '.$event->discussion->title);
+        }),
+];
+```
+
+Using a dedicated listener class:
+
+```php
+// In your extend.php
+return [
+    (new Extend\Event())
+        ->listen(\Flarum\User\Event\Registered::class, OnUserRegistered::class),
+];
+
+// src/Listener/OnUserRegistered.php
+namespace Acme\MyExtension\Listener;
+
+use Flarum\User\Event\Registered;
+
+class OnUserRegistered
+{
+    public function handle(Registered $event): void
+    {
+        // Welcome the new user, send a notification, etc.
+        $user = $event->user;
+    }
+}
+```
+
+---
+
+### `subscribe()`
+
+```php
+public function subscribe(string $subscriber): self
+```
+
+Register an event subscriber class. Subscribers can listen to multiple events from within a single class by implementing a `subscribe` method that registers handlers on the dispatcher directly. This follows the [Laravel event subscriber pattern](https://laravel.com/docs/11.x/events#writing-event-subscribers).
+
+<ParamField path="subscriber" type="class-string" required>
+  The `::class` of the subscriber class. The class must implement a `subscribe(\Illuminate\Contracts\Events\Dispatcher $events): void` method.
+</ParamField>
+
+```php
+use Flarum\Extend;
+
+return [
+    (new Extend\Event())
+        ->subscribe(DiscussionEventSubscriber::class),
+];
+```
+
+A subscriber class that handles multiple events:
+
+```php
+namespace Acme\MyExtension\Listener;
+
+use Flarum\Discussion\Event\Started;
+use Flarum\Discussion\Event\Deleted;
+use Illuminate\Contracts\Events\Dispatcher;
+
+class DiscussionEventSubscriber
+{
+    public function onDiscussionStarted(Started $event): void
+    {
+        // Handle discussion creation.
+    }
+
+    public function onDiscussionDeleted(Deleted $event): void
+    {
+        // Handle discussion deletion.
+    }
+
+    public function subscribe(Dispatcher $events): void
+    {
+        $events->listen(Started::class, [self::class, 'onDiscussionStarted']);
+        $events->listen(Deleted::class, [self::class, 'onDiscussionDeleted']);
+    }
+}
+```
+
+---
+
+## Commonly used core events
+
+The table below lists frequently used events from Flarum core. Import them from their respective namespaces.
+
+| Event class | Dispatched when |
+|---|---|
+| `Flarum\Discussion\Event\Started` | A new discussion is created |
+| `Flarum\Discussion\Event\Deleted` | A discussion is deleted |
+| `Flarum\Post\Event\Posted` | A new post is saved |
+| `Flarum\Post\Event\Hidden` | A post is hidden (soft-deleted) |
+| `Flarum\User\Event\Registered` | A new user registers |
+| `Flarum\User\Event\LoggedIn` | A user logs in |
+| `Flarum\User\Event\Saving` | A user model is about to be saved |
+| `Flarum\Extension\Event\Enabled` | An extension is enabled |
+| `Flarum\Extension\Event\Disabled` | An extension is disabled |
+| `Flarum\Foundation\Event\ClearingCache` | The application cache is cleared |
+
+<Note>
+  Listeners registered via `listen()` do not have a priority parameter. If ordering matters, use a subscriber and register listeners directly on the dispatcher where ordering can be controlled via the Laravel dispatcher API.
+</Note>
+
+---
+
+## Complete example
+
+```php
+use Flarum\Extend;
+use Flarum\Discussion\Event\Started;
+use Flarum\User\Event\Registered;
+
+return [
+    (new Extend\Event())
+        // Inline closure listener
+        ->listen(Started::class, function (Started $event): void {
+            \Log::channel('forum')->info('New discussion: '.$event->discussion->title);
+        })
+        // Dedicated listener class
+        ->listen(Registered::class, \Acme\MyExtension\Listener\OnUserRegistered::class)
+        // Subscriber that handles multiple events
+        ->subscribe(\Acme\MyExtension\Listener\DiscussionEventSubscriber::class),
+];
+```
+
+<Tip>
+  Prefer dedicated listener classes or subscribers over inline closures for any non-trivial logic — they are easier to test and can participate in dependency injection via constructor parameters resolved by the container.
+</Tip>

@@ -1,97 +1,74 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Flarum: Simple Forum Software for Great Communities"
+description: "Flarum is a delightfully simple, fast, and extensible PHP forum framework. Build and extend forum communities with a powerful plugin system and clean REST API."
 ---
 
-## Setting up
+Flarum is open-source forum software built on PHP and Laravel, with a modern JavaScript frontend powered by Mithril.js. It is designed to be fast, beautiful, and highly extensible — giving developers a solid foundation to build thriving online communities with minimal friction.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Get Started" icon="rocket" href="/introduction">
+    Learn what Flarum is, how it works, and why it's the right choice for your community platform.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Install Flarum via Composer and get your forum up and running in minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Extend Flarum" icon="puzzle-piece" href="/extending/start">
+    Build your first extension using Flarum's powerful extender API.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/extenders/frontend">
+    Explore the full PHP and JavaScript API surface for extension developers.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why Flarum?
 
-Everything you need to create world-class documentation.
+Flarum stands out from traditional forum software through its clean architecture, modern tooling, and developer-first approach to extensibility. Every aspect of the forum — from routes and middleware to frontend components and API resources — can be customized through a structured extender system without modifying core files.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Extension System" icon="plug" href="/concepts/extensions">
+    35+ PHP extenders let you modify any part of Flarum without touching core.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="REST API" icon="network-wired" href="/api/rest/overview">
+    JSON:API-compliant REST endpoints for discussions, users, posts, and more.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Frontend API" icon="browser" href="/concepts/frontend">
+    Mithril.js components with a rich JavaScript extender system.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Quick start
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install via Composer">
+    Create a new Flarum project using the official skeleton:
+    ```bash
+    composer create-project flarum/flarum my-forum
+    ```
+  </Step>
+  <Step title="Configure your environment">
+    Set up your database connection and base URL in `config.php`, then run the Flarum installer at your forum's URL.
+  </Step>
+  <Step title="Enable extensions">
+    Use the Admin panel or the `php flarum extension:enable` command to activate bundled extensions like Tags, Subscriptions, and Markdown.
+  </Step>
+  <Step title="Build your own extension">
+    Follow the [extension development guide](/extending/start) to scaffold your first extension and use extenders to customize forum behavior.
+  </Step>
+</Steps>
+
+## Explore the documentation
+
+<CardGroup cols={2}>
+  <Card title="Core Concepts" icon="layer-group" href="/concepts/architecture">
+    Understand Flarum's architecture: service providers, the IoC container, middleware pipeline, and frontend asset compilation.
+  </Card>
+  <Card title="Extender Reference" icon="wrench" href="/extending/extenders">
+    Deep dive into every available PHP extender — from routes and middleware to search drivers and notifications.
+  </Card>
+  <Card title="Console Commands" icon="terminal" href="/admin/console-commands">
+    Manage your forum from the command line: cache clearing, migrations, queue workers, and more.
+  </Card>
+  <Card title="REST API" icon="arrow-right-arrow-left" href="/api/rest/overview">
+    Integrate with Flarum programmatically using the JSON:API compliant HTTP interface.
+  </Card>
+</CardGroup>
